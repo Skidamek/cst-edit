@@ -157,30 +157,31 @@ public final class IniDocument extends CstDocument<Doc> {
 		line.name = key;
 		line.gap = model == null ? String.valueOf(separator()) : model.gap;
 		line.value = textOf(value);
-		insertLines(index, withComment(line, comments.get(path)));
+		List<Line> lines = withComment(line, comments.get(path));
+		// A blank line keeps a comment above from becoming this entry's own
+		if (index > 0 && cst().lines.get(index - 1).kind == Kind.COMMENT) lines.add(0, new Line(Kind.BLANK));
+		insertLines(index, lines);
 	}
 
 	private void insertSection(DocPath path, String name, Value.Obj members, Comments comments) {
 		List<Line> lines = new ArrayList<>();
-		if (!cst().lines.isEmpty() && cst().lines.get(cst().lines.size() - 1).kind != Kind.BLANK) lines.add(new Line(Kind.BLANK));
+		boolean blankAtEnd = isBlank(cst().lines.size() - 1);
+		if (!cst().lines.isEmpty() && !blankAtEnd) lines.add(new Line(Kind.BLANK));
 		Line header = new Line(Kind.HEADER);
 		header.name = name;
 		lines.addAll(withComment(header, comments.get(path)));
+		if (blankAtEnd) lines.add(new Line(Kind.BLANK));
 		insertLines(cst().lines.size(), lines);
 		for (Map.Entry<String, Value> member : members.members().entrySet()) {
 			insertAt(path, member.getKey(), member.getValue(), comments);
 		}
 	}
 
-	/** Inserts complete lines, keeping a missing final newline missing. */
 	private void insertLines(int index, List<Line> added) {
 		List<Line> lines = cst().lines;
 		String newline = newline();
 		for (Line line : added) line.ending = newline;
-		if (index == lines.size() && index > 0 && lines.get(index - 1).ending.isEmpty()) {
-			lines.get(index - 1).ending = newline;
-			added.get(added.size() - 1).ending = "";
-		}
+		if (index > 0 && lines.get(index - 1).ending.isEmpty()) lines.get(index - 1).ending = newline;
 		lines.addAll(index, added);
 	}
 
@@ -189,15 +190,27 @@ public final class IniDocument extends CstDocument<Doc> {
 		List<Line> lines = cst().lines;
 		if (require(path).kind == Kind.ENTRY) {
 			int index = find(path);
-			lines.subList(commentStart(index), index + 1).clear();
+			int start = commentStart(index);
+			// Drop a blank line that only kept a comment above from being this entry's
+			boolean onlySeparates = start > 1 && isBlank(start - 1) && lines.get(start - 2).kind == Kind.COMMENT
+					&& (index + 1 == lines.size() || isBlank(index + 1));
+			lines.subList(onlySeparates ? start - 1 : start, index + 1).clear();
 			return;
 		}
 		for (int index = find(path); index >= 0; index = find(path)) {
 			int end = index + 1;
 			while (end < lines.size() && lines.get(end).kind != Kind.HEADER) end++;
-			if (end < lines.size()) end = commentStart(end);
-			lines.subList(commentStart(index), end).clear();
+			boolean last = end == lines.size();
+			if (!last) end = commentStart(end);
+			int start = commentStart(index);
+			// The blank line above the last section only set it apart
+			if (last && !isBlank(end - 1) && isBlank(start - 1)) start--;
+			lines.subList(start, end).clear();
 		}
+	}
+
+	private boolean isBlank(int index) {
+		return index >= 0 && index < cst().lines.size() && cst().lines.get(index).kind == Kind.BLANK;
 	}
 
 	@Override
@@ -280,11 +293,14 @@ public final class IniDocument extends CstDocument<Doc> {
 		return null;
 	}
 
-	/** Returns where a first root entry goes: above the first section and its comment, else at the end. */
+	/** Returns where a first root entry goes: above the first section and its comment, else before the blank lines at the end. */
 	private int endOfRoot() {
 		List<Line> lines = cst().lines;
-		for (int i = 0; i < lines.size(); i++) if (lines.get(i).kind == Kind.HEADER) return commentStart(i);
-		return lines.size();
+		int end = 0;
+		while (end < lines.size() && lines.get(end).kind != Kind.HEADER) end++;
+		if (end < lines.size()) end = commentStart(end);
+		while (isBlank(end - 1)) end--;
+		return end;
 	}
 
 	private int commentStart(int index) {

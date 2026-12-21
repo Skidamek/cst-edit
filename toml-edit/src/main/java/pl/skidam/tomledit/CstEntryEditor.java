@@ -135,7 +135,7 @@ final class CstEntryEditor {
 		CstNavigator.Target target = CstNavigator.requireTarget(doc, path);
 
 		if (target instanceof CstNavigator.EntryTarget et) {
-			et.ownerItems().remove(et.entry());
+			removeEntry(et.ownerItems(), et.entry());
 			return;
 		}
 		if (target instanceof CstNavigator.InlineEntryTarget iet) {
@@ -151,6 +151,16 @@ final class CstEntryEditor {
 			return;
 		}
 		throw new EditException("removeMember addresses table members, not array elements: " + path, path);
+	}
+
+	/** Removes an entry and a blank line that only kept a comment above from being this entry's. */
+	private static void removeEntry(List<Cst.Item> items, Cst.Entry entry) {
+		int index = items.indexOf(entry);
+		items.remove(index);
+		boolean lastOfBlock = index == items.size() || CstSectionEditor.isBlankLine(items, index);
+		boolean belowComment = index > 1 && CstSectionEditor.isBlankLine(items, index - 1)
+				&& items.get(index - 2) instanceof Cst.TriviaLine;
+		if (belowComment && lastOfBlock) items.remove(index - 1);
 	}
 
 	static Optional<String> attachedComment(Cst.Doc doc, DocPath path) {

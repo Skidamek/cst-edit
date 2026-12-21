@@ -1,6 +1,7 @@
 package pl.skidam.cstedit;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -15,7 +16,7 @@ import java.util.function.Consumer;
  *
  * <p>Committing a transaction renders the tree, parses the result again, and requires it to hold the
  * same data as the edited tree. An edit that would corrupt the document therefore fails with
- * {@link EditException} and leaves the previous bytes in place.
+ * {@link EditException} and leaves the previous bytes in place. A missing final newline stays missing.
  *
  * @param <T> concrete syntax tree type
  */
@@ -205,7 +206,7 @@ public abstract class CstDocument<T> implements Document {
 		try {
 			text = null;
 			action.run();
-			text = verified();
+			text = verified(before.length > 0 && !endsWithNewline(before));
 		} catch (RuntimeException | Error e) {
 			cst = parse(before);
 			text = before;
@@ -215,8 +216,12 @@ public abstract class CstDocument<T> implements Document {
 		}
 	}
 
-	private byte[] verified() {
+	private byte[] verified(boolean withoutFinalNewline) {
 		byte[] rendered = render(cst);
+		if (withoutFinalNewline && endsWithNewline(rendered)) {
+			boolean crlf = rendered.length > 1 && rendered[rendered.length - 2] == '\r';
+			rendered = Arrays.copyOf(rendered, rendered.length - (crlf ? 2 : 1));
+		}
 		T reparsed;
 		try {
 			reparsed = parse(rendered);
@@ -228,6 +233,10 @@ public abstract class CstDocument<T> implements Document {
 		}
 		cst = reparsed;
 		return rendered;
+	}
+
+	private static boolean endsWithNewline(byte[] bytes) {
+		return bytes.length > 0 && bytes[bytes.length - 1] == '\n';
 	}
 
 	// ------------------------------------------------------------------ edits

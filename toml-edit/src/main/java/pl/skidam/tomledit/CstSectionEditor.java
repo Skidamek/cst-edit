@@ -35,6 +35,7 @@ final class CstSectionEditor {
 
 	static void removeSubtree(Cst.Doc doc, DocPath path) {
 		CstNavigator.SectionIndex index = CstNavigator.SectionIndex.of(doc);
+		Cst.Section last = doc.sections.isEmpty() ? null : doc.sections.get(doc.sections.size() - 1);
 		doc.removeSections(s -> {
 			DocPath sp = index.pathOf().get(s);
 			return sp != null && sp.startsWith(path);
@@ -45,6 +46,12 @@ final class CstSectionEditor {
 			if (sp != null && path.startsWith(sp)) {
 				removeDottedMatching(s.items, sp, path);
 			}
+		}
+		// The blank line above the last section only set it apart
+		if (last != null && !doc.sections.contains(last) && !isBlankLine(last.items, last.items.size() - 1)
+				&& endsWithBlankLine(doc)) {
+			List<Cst.Item> items = lastItems(doc);
+			items.remove(items.size() - 1);
 		}
 	}
 
@@ -343,6 +350,7 @@ final class CstSectionEditor {
 
 	private static Cst.Section createAndInsertSection(Cst.Doc doc, int insertIdx, boolean arrayTable,
 			DocPath path, String comment, byte[] nl) {
+		boolean blankAfter = insertIdx < doc.sections.size() || endsWithBlankLine(doc);
 		addSectionSeparatorBlankLineBefore(doc, insertIdx, nl);
 		List<Cst.TriviaLine> leadingComments = comment != null
 				? CstEntryEditor.buildCommentLines(CstEntryEditor.normalizeCommentInput(comment), new byte[0], nl) : List.of();
@@ -354,7 +362,7 @@ final class CstSectionEditor {
 				List.of(), headerKey, List.of(),
 				new Cst.Tok(Cst.TokKind.PUNCT, closeBytes),
 				List.of(new Cst.Tok(Cst.TokKind.NL, nl)));
-		if (insertIdx < doc.sections.size()) {
+		if (blankAfter) {
 			sec.items.add(new Cst.TriviaLine(List.of(new Cst.Tok(Cst.TokKind.NL, nl))));
 		}
 		doc.addSection(insertIdx, sec);
@@ -501,6 +509,19 @@ final class CstSectionEditor {
 		} else if (fallbackTrailing != null && !Cst.endsWithNewline(fallbackTrailing)) {
 			fallbackTrailing.add(new Cst.Tok(Cst.TokKind.NL, nl));
 		}
+	}
+
+	private static List<Cst.Item> lastItems(Cst.Doc doc) {
+		return doc.sections.isEmpty() ? doc.rootItems : doc.sections.get(doc.sections.size() - 1).items;
+	}
+
+	private static boolean endsWithBlankLine(Cst.Doc doc) {
+		List<Cst.Item> items = lastItems(doc);
+		return isBlankLine(items, items.size() - 1);
+	}
+
+	static boolean isBlankLine(List<Cst.Item> items, int index) {
+		return index >= 0 && index < items.size() && items.get(index) instanceof Cst.TriviaLine line && !line.hasComment();
 	}
 
 	private static void addSectionSeparatorBlankLineBefore(Cst.Doc doc, int sectionInsertIdx, byte[] nl) {

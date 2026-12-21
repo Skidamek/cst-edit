@@ -120,6 +120,9 @@ final class IniParser {
 	}
 
 	private void parseEntry(Line line, int start, int end) {
+		if ("{}[".indexOf(text.charAt(start)) >= 0) {
+			throw fail(ErrorKind.UNEXPECTED_TOKEN, "expected a key, a [section], or a comment", start);
+		}
 		int separator = text.indexOf(doc.separator, start);
 		if (separator < 0 || separator >= end) {
 			throw fail(ErrorKind.UNEXPECTED_TOKEN, "expected key" + doc.separator + "value, a [section], or a comment", start);

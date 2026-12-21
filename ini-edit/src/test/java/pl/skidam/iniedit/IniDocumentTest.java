@@ -77,7 +77,7 @@ class IniDocumentTest {
 		assertEquals("locale = en\r\n[audio]\r\nenabled = true\r\n; percent\r\nvolume = 80\r\n\r\n; chat\r\n[chat]\r\nenabled = false\n",
 				doc.textString());
 		doc.remove(DocPath.of("chat"));
-		assertEquals("locale = en\r\n[audio]\r\nenabled = true\r\n; percent\r\nvolume = 80\r\n\r\n", doc.textString());
+		assertEquals("locale = en\r\n[audio]\r\nenabled = true\r\n; percent\r\nvolume = 80\r\n", doc.textString());
 	}
 
 	@Test
@@ -87,6 +87,19 @@ class IniDocumentTest {
 		assertEquals("a = 1\n\n[video]\nvsync = true", doc.textString());
 		doc.rename(DocPath.of("a"), DocPath.of("video", "b"));
 		assertEquals("\n[video]\nvsync = true\nb = 1", doc.textString());
+	}
+
+	@Test
+	void removingWhatWasAddedRestoresTheText() {
+		String commentsOnly = "# This is the configuration file for Sodium.\n# See the wiki\n";
+		for (String src : List.of("a=1\n", "a=1", "a=1\n\n", "[x]\na=1\n", "[x]\r\na=1\r\n\r\n", commentsOnly, commentsOnly + "\n", "\n[x]\na=1\n", "")) {
+			for (DocPath added : List.of(DocPath.of("video", "vsync"), DocPath.of("vsync"))) {
+				IniDocument doc = doc(src);
+				doc.ensure(added, Value.bool(true), null);
+				doc.remove(DocPath.of(((DocPath.Segment.Key) added.segments().get(0)).name()));
+				assertEquals(src, doc.textString());
+			}
+		}
 	}
 
 	@Test
@@ -116,6 +129,7 @@ class IniDocumentTest {
 	@Test
 	void refusesOtherFormats() {
 		assertRefused("{\n  \"a\": 1\n}\n", ErrorKind.UNEXPECTED_TOKEN); // JSON
+		assertRefused("{\"a\": 1}\n", ErrorKind.UNEXPECTED_TOKEN);
 		assertRefused("[\"a\", \"b\"]\n", ErrorKind.UNEXPECTED_TOKEN); // JSON list
 		assertRefused("general {\n    B:enabled=true\n}\n", ErrorKind.UNEXPECTED_TOKEN); // Forge 1.12
 		assertRefused("server:\n  port: 25565\n", ErrorKind.UNSUPPORTED_SYNTAX); // YAML map

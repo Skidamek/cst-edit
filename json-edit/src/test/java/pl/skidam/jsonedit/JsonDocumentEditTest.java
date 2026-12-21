@@ -154,6 +154,20 @@ class JsonDocumentEditTest {
 	}
 
 	@Test
+	void listsKeepTheirCommaSpacing() {
+		assertEquals("[\"a\",\"b\"]", inserted("[\"a\"]"));
+		assertEquals("[\"b\"]", inserted("[]"));
+		assertEquals("[\"a\",\"c\",\"b\"]", inserted("[\"a\",\"c\"]"));
+		assertEquals("[\"a\", \"c\", \"b\"]", inserted("[\"a\", \"c\"]"));
+	}
+
+	private static String inserted(String list) {
+		JsonDocument doc = JsonEdit.parse(list).document();
+		doc.arrayInsert(DocPath.root(), ((Value.Arr) doc.rootValue()).size(), Value.str("b"));
+		return doc.textString();
+	}
+
+	@Test
 	void docSchemaAndValueReaderWorkEndToEndWithJsonDocument() {
 		DocSchema schema = DocSchema.builder()
 				.banner("Mod config")

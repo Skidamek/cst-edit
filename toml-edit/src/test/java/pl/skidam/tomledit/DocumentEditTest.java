@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
@@ -366,6 +367,18 @@ class DocumentEditTest {
 		assertFidelity(doc2);
 		assertEquals(Optional.of("comment for b"), doc2.attachedComment(DocPath.of("t", "b")));
 		assertEquals(Optional.of(2L), doc2.tree().getObject("t").orElseThrow().getLong("b"));
+	}
+
+	@Test
+	void removingWhatWasAddedRestoresTheText() {
+		for (String src : List.of("a = 1\n", "a = 1", "a = 1\n\n", "[x]\na = 1\n", "[x]\r\na = 1\r\n\r\n", "# only a comment\n", "\n[x]\na = 1\n", "")) {
+			for (DocPath added : List.of(DocPath.of("video", "vsync"), DocPath.of("vsync"))) {
+				Document doc = TomlEdit.parse(src).document();
+				doc.ensure(added, Value.bool(true), null);
+				doc.remove(DocPath.of(((DocPath.Segment.Key) added.segments().get(0)).name()));
+				assertEquals(src, doc.textString());
+			}
+		}
 	}
 
 	@Test

@@ -48,9 +48,11 @@ final class JsonStyle {
 
 		String nl = c.crlfCount > c.lfOnlyCount ? "\r\n" : "\n";
 		String indent = c.firstIndent != null ? c.firstIndent : "  ";
-		boolean compact = c.multilineContainers == 0 && c.singleLineContainers > 0 && c.colonNoSpace > c.colonSpace;
+		boolean plainList = doc.root instanceof JsonCst.Arr && c.colonSpace + c.colonNoSpace == 0;
+		boolean compact = c.multilineContainers == 0
+				&& (plainList ? c.commaSpace == 0 : c.singleLineContainers > 0 && c.colonNoSpace > c.colonSpace);
 		String colonAfter = compact ? "" : (c.colonNoSpace > c.colonSpace ? "" : " ");
-		String commaAfter = compact ? "" : " ";
+		String commaAfter = compact || c.commaNoSpace > c.commaSpace ? "" : " ";
 		char quote = (dialect.singleQuotedStrings() && c.singleQuotes > c.doubleQuotes) ? '\'' : '"';
 		boolean unquotedKeys = dialect.unquotedKeys() && c.unquotedKeys > c.quotedKeys;
 		boolean trailingComma = dialect.trailingCommas() && c.trailingCommas > 0 && c.trailingCommas >= c.nonTrailingContainers;
@@ -65,6 +67,8 @@ final class JsonStyle {
 		int singleLineContainers;
 		int colonSpace;
 		int colonNoSpace;
+		int commaSpace;
+		int commaNoSpace;
 		int doubleQuotes;
 		int singleQuotes;
 		int quotedKeys;
@@ -82,6 +86,11 @@ final class JsonStyle {
 					lfOnlyCount++;
 				}
 			}
+		}
+
+		void countComma(byte[] afterComma) {
+			if (afterComma.length == 0) commaNoSpace++;
+			else commaSpace++;
 		}
 
 		void scanVal(JsonCst.Val val, int depth) {
@@ -105,6 +114,7 @@ final class JsonStyle {
 						if (!ind.isEmpty()) firstIndent = ind;
 					}
 					for (JsonCst.Member m : o.members) {
+						if (!multiline && m != last) countComma(m.afterComma);
 						scanTrivia(m.leadingTrivia);
 						scanTrivia(m.beforeColon);
 						scanTrivia(m.afterColon);
@@ -142,6 +152,7 @@ final class JsonStyle {
 						if (!ind.isEmpty()) firstIndent = ind;
 					}
 					for (JsonCst.Elem e : a.elements) {
+						if (!multiline && e != last) countComma(e.afterComma);
 						scanTrivia(e.leadingTrivia);
 						scanVal(e.value, depth + 1);
 						scanTrivia(e.afterValue);
