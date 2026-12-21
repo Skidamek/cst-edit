@@ -1,1 +1,5 @@
-rootProject.name = "toml-edit"
+rootProject.name = "cst-edit"
+
+include("cst-edit")
+include("toml-edit")
+include("json-edit")

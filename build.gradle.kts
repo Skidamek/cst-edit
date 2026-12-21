@@ -1,120 +1,120 @@
-plugins {
-    `java-library`
-    `maven-publish`
-}
+import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.api.publish.PublishingExtension
+import org.gradle.api.publish.maven.MavenPublication
+import org.gradle.api.tasks.compile.JavaCompile
+import org.gradle.api.tasks.javadoc.Javadoc
+import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.external.javadoc.StandardJavadocDocletOptions
+import org.gradle.jvm.tasks.Jar
 
-group = providers.gradleProperty("maven_group").get()
-version = providers.gradleProperty("lib_version").get()
+val mavenGroup = providers.gradleProperty("maven_group").get()
+val libVersion = providers.gradleProperty("lib_version").get()
 
-java {
-    withSourcesJar()
-    withJavadocJar()
-}
+subprojects {
+    apply(plugin = "java-library")
+    apply(plugin = "maven-publish")
 
-tasks.withType<JavaCompile> {
-    options.release = 17
-    options.encoding = "UTF-8"
-    options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
-}
+    group = mavenGroup
+    version = libVersion
 
-tasks.compileJava {
-    options.debugOptions.debugLevel = "lines,source"
-}
-
-tasks.javadoc {
-    isFailOnError = true
-    (options as StandardJavadocDocletOptions).apply {
-        encoding = "UTF-8"
-        charSet = "UTF-8"
-        addStringOption("Xdoclint:all", "-quiet")
-        addBooleanOption("Werror", true)
+    repositories {
+        mavenCentral()
     }
-}
 
-tasks.jar {
-    isPreserveFileTimestamps = false
-    isReproducibleFileOrder = true
-    from(rootProject.file("LICENSE")) {
-        into("META-INF")
+    configure<JavaPluginExtension> {
+        withSourcesJar()
+        withJavadocJar()
     }
-    manifest {
-        attributes(
-            "Automatic-Module-Name" to "pl.skidam.tomledit",
-            "Implementation-Title" to project.name,
-            "Implementation-Version" to project.version
-        )
+
+    tasks.withType<JavaCompile>().configureEach {
+        options.release.set(17)
+        options.encoding = "UTF-8"
+        options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
     }
-}
 
-repositories {
-    mavenCentral()
-}
-
-dependencies {
-    testImplementation(platform("org.junit:junit-bom:5.10.2"))
-    testImplementation("org.junit.jupiter:junit-jupiter")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-    testImplementation("com.google.code.gson:gson:2.11.0")
-}
-
-tasks.test {
-    useJUnitPlatform()
-    testLogging {
-        events("failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    tasks.named<JavaCompile>("compileJava") {
+        options.debugOptions.debugLevel = "lines,source"
     }
-}
 
-tasks.register<JavaExec>("fuzz") {
-    jvmArgs("-Xmx1g")
-    group = "verification"
-    description = "Byte-level mutation and edit-sequence fuzz; -Pseed=N -Piters=N"
-    classpath = sourceSets["test"].runtimeClasspath
-    mainClass = "pl.skidam.tomledit.FuzzMain"
-    systemProperty("tomledit.seed", project.findProperty("seed") ?: "0")
-    systemProperty("tomledit.iters", project.findProperty("iters") ?: "50000")
-}
+    tasks.withType<Javadoc>().configureEach {
+        isFailOnError = true
+        (options as StandardJavadocDocletOptions).apply {
+            encoding = "UTF-8"
+            charSet = "UTF-8"
+            addStringOption("Xdoclint:all", "-quiet")
+            addBooleanOption("Werror", true)
+        }
+    }
 
-publishing {
-    publications {
-        create<MavenPublication>("mavenJava") {
-            from(components["java"])
-            pom {
-                name.set("toml-edit")
-                description.set("Zero-dependency Java 17 lossless TOML 1.1.0 concrete syntax tree (CST) editor.")
-                url.set("https://github.com/Skidamek/toml-edit")
-                licenses {
-                    license {
-                        name.set("BSD 3-Clause License")
-                        url.set("https://opensource.org/licenses/BSD-3-Clause")
+    tasks.named<Jar>("jar") {
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
+        from(rootProject.file("LICENSE")) {
+            into("META-INF")
+        }
+        manifest {
+            attributes(
+                "Implementation-Title" to project.name,
+                "Implementation-Version" to project.version
+            )
+        }
+    }
+
+    dependencies {
+        "testImplementation"(platform("org.junit:junit-bom:5.10.2"))
+        "testImplementation"("org.junit.jupiter:junit-jupiter")
+        "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+    }
+
+    tasks.withType<Test>().configureEach {
+        useJUnitPlatform()
+        testLogging {
+            events("failed")
+            exceptionFormat = TestExceptionFormat.FULL
+        }
+    }
+
+    configure<PublishingExtension> {
+        publications {
+            create<MavenPublication>("mavenJava") {
+                from(components["java"])
+                pom {
+                    name.set(project.name)
+                    url.set("https://github.com/Skidamek/cst-edit")
+                    licenses {
+                        license {
+                            name.set("BSD 3-Clause License")
+                            url.set("https://opensource.org/licenses/BSD-3-Clause")
+                        }
                     }
-                }
-                developers {
-                    developer {
-                        id.set("Skidamek")
-                        name.set("skidam")
+                    developers {
+                        developer {
+                            id.set("Skidamek")
+                            name.set("skidam")
+                        }
                     }
-                }
-                scm {
-                    connection.set("scm:git:https://github.com/Skidamek/toml-edit.git")
-                    developerConnection.set("scm:git:ssh://git@github.com:Skidamek/toml-edit.git")
-                    url.set("https://github.com/Skidamek/toml-edit")
+                    scm {
+                        connection.set("scm:git:https://github.com/Skidamek/cst-edit.git")
+                        developerConnection.set("scm:git:ssh://git@github.com:Skidamek/cst-edit.git")
+                        url.set("https://github.com/Skidamek/cst-edit")
+                    }
                 }
             }
         }
-    }
-    repositories {
-        maven {
-            name = "mavenRepo"
-            url = providers
-                .gradleProperty("mavenRepoDir")
-                .map { rootProject.file(it).toURI() }
-                .orElse(
-                    rootProject.layout.buildDirectory
-                        .dir("maven-repo")
-                        .map { it.asFile.toURI() },
-                )
-                .get()
+        repositories {
+            maven {
+                name = "mavenRepo"
+                url = providers
+                    .gradleProperty("mavenRepoDir")
+                    .map { rootProject.file(it).toURI() }
+                    .orElse(
+                        rootProject.layout.buildDirectory
+                            .dir("maven-repo")
+                            .map { it.asFile.toURI() },
+                    )
+                    .get()
+            }
         }
     }
 }
