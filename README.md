@@ -18,9 +18,9 @@ repositories {
 }
 
 dependencies {
-    implementation("pl.skidam:toml-edit:0.7.0")
-    implementation("pl.skidam:json-edit:0.7.0")
-    implementation("pl.skidam:ini-edit:0.7.0")
+    implementation("pl.skidam:toml-edit:0.7.1")
+    implementation("pl.skidam:json-edit:0.7.1")
+    implementation("pl.skidam:ini-edit:0.7.1")
 }
 ```
 
