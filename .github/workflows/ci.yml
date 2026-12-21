@@ -22,4 +22,4 @@ jobs:
       - name: Run tests, strict Javadoc, jar, and local publish check
         run: ./gradlew check javadoc jar publishToMavenLocal
       - name: Run mutation and edit-sequence fuzz sweeps
-        run: ./gradlew :toml-edit:fuzz :json-edit:fuzz -Piters=20000
+        run: ./gradlew :toml-edit:fuzz :json-edit:fuzz :ini-edit:fuzz -Piters=20000

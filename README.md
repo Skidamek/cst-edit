@@ -1,6 +1,6 @@
 # cst-edit
 
-Zero-dependency Java 17 lossless concrete syntax tree (CST) editors for TOML, JSON, JSONC, and JSON5 documents.
+Zero-dependency Java 17 lossless concrete syntax tree (CST) editors for TOML, JSON, JSONC, JSON5, INI, and `.properties` files.
 
 Most Java parsers rewrite the entire file on save, stripping comments, blank lines, and formatting. `cst-edit` keeps every input byte inside a typed CST. Programmatic edits touch only the targeted nodes and leave comments, blank lines, indentation, key order, quote style, and line endings intact.
 
@@ -8,13 +8,14 @@ Most Java parsers rewrite the entire file on save, stripping comments, blank lin
 
 | Artifact | Purpose | Size |
 | --- | --- | --- |
-| `pl.skidam:cst-edit` | Shared core: `Document`, `Value`, `DocPath`, `Comments`, `ReconcilePolicy`, `ValueReader`, `DocSchema`, `ParseResult`, `ParseError`. | ~57 KB |
-| `pl.skidam:toml-edit` | Lossless TOML 1.1.0 CST editor (verified against all 720 BurntSushi `toml-test` v1.1.0 cases) and TOML 1.0.0-compatible canonical writer. | ~93 KB |
-| `pl.skidam:json-edit` | Lossless JSON (RFC 8259), JSONC, and JSON5 CST editor with minimal-dialect detection (`JsonEdit.parseAuto`), style adaptation, and commit-time dialect verification. | ~47 KB |
+| `pl.skidam:cst-edit` | Shared core: `Document`, `Value`, `DocPath`, `Comments`, `ReconcilePolicy`, `ValueReader`, `DocSchema`, `ParseResult`, `ParseError`, and the `CstDocument` base for format modules. | ~63 KB |
+| `pl.skidam:toml-edit` | Lossless TOML 1.1.0 CST editor (verified against all 720 BurntSushi `toml-test` v1.1.0 cases) and TOML 1.0.0-compatible canonical writer. | ~88 KB |
+| `pl.skidam:json-edit` | Lossless JSON (RFC 8259), JSONC, and JSON5 CST editor with minimal-dialect detection (`JsonEdit.parseAuto`) and style adaptation. | ~42 KB |
+| `pl.skidam:ini-edit` | Lossless editor for INI, `.properties`, and other `key=value` or `key:value` line files, such as Minecraft's `options.txt`. | ~17 KB |
 
 ## Installation
 
-Add the Maven repository and depend on the format module you need. Both `toml-edit` and `json-edit` pull in `cst-edit` transitively.
+Add the Maven repository and depend on the format module you need. Each format module pulls in `cst-edit` transitively.
 
 ```kotlin
 repositories {
@@ -22,8 +23,9 @@ repositories {
 }
 
 dependencies {
-    implementation("pl.skidam:toml-edit:0.5.0")
-    implementation("pl.skidam:json-edit:0.5.0")
+    implementation("pl.skidam:toml-edit:0.6.0")
+    implementation("pl.skidam:json-edit:0.6.0")
+    implementation("pl.skidam:ini-edit:0.6.0")
 }
 ```
 
@@ -75,10 +77,27 @@ byte[] updated = doc.text();
 
 Use `JsonEdit.parse(bytes)` for strict RFC 8259 parsing, or `JsonEdit.parse(bytes, JsonDialect.JSONC)` / `JsonDialect.JSON5` when you want to enforce a specific dialect.
 
+### Editing INI and properties
+
+```java
+// Works out whether the file separates keys with '=' or ':'.
+ParseResult<IniDocument> result = IniEdit.parse(bytes);
+if (!result.isOk()) {
+    throw new IllegalArgumentException(result.error().toString());
+}
+IniDocument doc = result.document();
+
+doc.set(DocPath.of("gamma"), Value.floating(0.5));
+doc.ensure(DocPath.of("video", "vsync"), Value.bool(true), null); // key "vsync" in section [video]
+
+byte[] updated = doc.text();
+```
+
 ## Core API (`pl.skidam.cstedit`)
 
-- **Document (`Document`)**: Implemented by `TomlDocument` and `JsonDocument`. Supports `text()`, `textString()`, `tree()`, `reader()`, `has(DocPath)`, `atomic(Consumer<Document>)`, `set`, `arrayInsert`, `arrayRemove`, `attachedComment`, `setComment`, `insertMember`, `removeMember`, `reconcile`, `ensure`, `materialize`, `rename`, and `remove`.
-- **Values and paths (`Value`, `DocPath`)**: Sealed value tree (`Obj`, `Arr`, `Str`, `Int`, `Float`, `Bool`, `Null`, and RFC 3339 temporals) with source literal metadata and deep `copy()`. Format adapters reject unsupported value kinds with `EditException` (`Null` in TOML; temporal values and non-finite floats in strict JSON).
+- **Document (`Document`)**: Implemented by `TomlDocument`, `JsonDocument`, and `IniDocument`. Supports `text()`, `textString()`, `tree()`, `reader()`, `has(DocPath)`, `atomic(Consumer<Document>)`, `set`, `source`, `setSource`, `arrayInsert`, `arrayRemove`, `attachedComment`, `setComment`, `insertMember`, `removeMember`, `reconcile`, `ensure`, `materialize`, `rename`, and `remove`.
+- **Exact spelling (`source`, `setSource`)**: Read one value as the text the file has (`0xFF`, `1.50`, a multi-line array) and write such text back. JSON text that needs a richer dialect than the document has is respelled in the document's dialect.
+- **Values and paths (`Value`, `DocPath`)**: Sealed value tree (`Obj`, `Arr`, `Str`, `Int`, `Float`, `Bool`, `Null`, and RFC 3339 temporals) with source literal metadata and deep `copy()`. Format adapters reject unsupported value kinds with `EditException` (`Null` in TOML; temporal values and non-finite floats in strict JSON; arrays in line files).
 - **Typed reading (`ValueReader`)**: Reflection-free typed reads for scalars, enums, collections, and nested objects, with path-aware `ValidationException` errors and recursive `unknownKeys()` reporting.
 - **Schemas (`DocSchema`)**: Declarative defaults, comments, and dynamic sections for canonical generation (`canonical(CanonicalSerializer)`) and lossless convergence (`ensureDefaults`, `apply`).
 - **Errors (`ParseResult`, `ParseError`, `CstException`)**: Positioned parse errors (`line`, `column`, `byteOffset`, `ErrorKind`) and sealed runtime exceptions (`EditException`, `ValidationException`) carrying the offending `DocPath`.
@@ -87,7 +106,8 @@ Use `JsonEdit.parse(bytes)` for strict RFC 8259 parsing, or `JsonEdit.parse(byte
 
 - **Byte-exact roundtrip**: Parsing and rendering an unedited document returns the original bytes unchanged.
 - **No-op preservation**: Setting a key to its current semantic value leaves the CST untouched.
-- **Atomic transactions**: Any exception or dialect violation during an edit or `atomic(...)` block rolls back to the pre-transaction bytes.
+- **Verified edits**: Every edit or `atomic(...)` block is parsed again before it is accepted. If the output does not parse or does not hold the data you wrote, the edit throws `EditException`.
+- **Atomic transactions**: Any exception during an edit or `atomic(...)` block rolls back to the bytes from before it.
 - **Dialect safety in `json-edit`**: Edits never emit syntax outside the document's active `JsonDialect`. Strict JSON never receives comments, trailing commas, single quotes, or unquoted keys.
 
 ## Build and verify
@@ -96,6 +116,7 @@ Use `JsonEdit.parse(bytes)` for strict RFC 8259 parsing, or `JsonEdit.parse(byte
 ./gradlew build
 ./gradlew :toml-edit:fuzz -Piters=50000
 ./gradlew :json-edit:fuzz -Piters=50000
+./gradlew :ini-edit:fuzz -Piters=50000
 ./gradlew publishToMavenLocal
 ```
 
