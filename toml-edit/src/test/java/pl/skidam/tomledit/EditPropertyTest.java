@@ -77,6 +77,36 @@ class EditPropertyTest {
 		}
 	}
 
+	@Test
+	void removingAnAddedSectionGivesBackTheSameText() {
+		String[] gaps = {"", "\n", "\n\n", "# note\n", "\n# note\n", "# note\n\n"};
+		Value.Obj flat = Value.obj().put("k", Value.integer(9));
+		Value.Obj nested = Value.obj().put("k", Value.integer(9)).put("sub", Value.obj().put("z", Value.integer(1)));
+		for (String top : List.of("", "x = 1\n", "x = 1\n\n")) {
+			for (String first : gaps) {
+				for (String second : gaps) {
+					for (String end : gaps) {
+						String text = top + "[[a]]\nk = 1\n" + first + "[[a]]\nk = 2\n" + second + "[b]\nk = 3\n" + end;
+						for (Value.Obj added : List.of(flat, nested)) {
+							for (int at = 0; at <= 2; at++) assertAddingAndRemovingKeeps(text, DocPath.of("a", at), added);
+							assertAddingAndRemovingKeeps(text, DocPath.of("c"), added);
+							assertAddingAndRemovingKeeps(text, DocPath.of("b", "c"), added);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	private static void assertAddingAndRemovingKeeps(String text, DocPath path, Value.Obj added) {
+		TomlDocument doc = TomlEdit.parse(text).document();
+		if (path.last() instanceof DocPath.Segment.Index) doc.insert(path, added);
+		else doc.set(path, added);
+		String between = doc.text();
+		doc.remove(path);
+		assertEquals(text, doc.text(), () -> path + " was added as:\n" + between);
+	}
+
 	private static void applyRandomOp(TomlDocument doc, Random rng, int s, int t, int step) {
 		Value.Obj tree = doc.tree();
 		List<DocPath> allPaths = new ArrayList<>();

@@ -672,6 +672,11 @@ class DocumentEditTest {
 			d.insert(DocPath.of("packs", 0), Value.str("a"));
 		}));
 		assertEquals("[[s]]\nx = 1\n", after("", d -> d.append(DocPath.of("s"), Value.obj().put("x", Value.integer(1)))));
+		// A block between two others is spaced like they were
+		assertEquals("[[s]]\nx = 1\n[[s]]\nx = 9\n[[s]]\nx = 2\n",
+				after("[[s]]\nx = 1\n[[s]]\nx = 2\n", d -> d.insert(DocPath.of("s", 1), Value.obj().put("x", Value.integer(9)))));
+		assertEquals("[a]\nx = 1\n[a.n]\nz = 1\n[b]\ny = 1\n",
+				after("[a]\nx = 1\n[b]\ny = 1\n[c]\nz = 1\n", d -> d.rename(DocPath.of("c"), DocPath.of("a", "n"))));
 		String vertical = "packs = [\n  'a', # first\n  'b' # last\n]\n";
 		assertEquals(vertical, after(vertical, d -> {
 			d.append(DocPath.of("packs"), Value.str("c"));

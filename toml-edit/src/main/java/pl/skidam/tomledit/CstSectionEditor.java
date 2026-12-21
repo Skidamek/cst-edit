@@ -29,10 +29,9 @@ final class CstSectionEditor {
 			}
 		}
 		// The blank line above the last section only set it apart
-		if (last != null && !doc.sections.contains(last) && !isBlankLine(last.items, last.items.size() - 1)
-				&& endsWithBlankLine(doc)) {
-			List<Cst.Item> items = lastItems(doc);
-			items.remove(items.size() - 1);
+		List<Cst.Item> end = itemsBefore(doc, doc.sections.size());
+		if (last != null && !doc.sections.contains(last) && !endsWithBlankLine(last.items) && endsWithBlankLine(end)) {
+			end.remove(end.size() - 1);
 		}
 	}
 
@@ -193,17 +192,13 @@ final class CstSectionEditor {
 		if (!matchedSections.isEmpty()) {
 			int insertIdx = findSectionInsertIndex(doc, to.parent());
 			ensureEndsWithNewlineBefore(doc, insertIdx, nl);
-			addSectionSeparatorBlankLineBefore(doc, insertIdx, nl);
+			boolean blankAfter = openGap(doc, insertIdx, nl);
 			for (Cst.Section sec : matchedSections) {
 				doc.addSection(insertIdx++, sec);
 			}
-			if (insertIdx < doc.sections.size()) {
-				Cst.Section lastMoved = matchedSections.get(matchedSections.size() - 1);
-				ensureItemListEndsWithNewline(lastMoved.items, lastMoved.trailingTrivia, nl);
-				if (lastMoved.items.isEmpty() || !(lastMoved.items.get(lastMoved.items.size() - 1) instanceof Cst.TriviaLine tl && !tl.hasComment())) {
-					lastMoved.items.add(new Cst.TriviaLine(List.of(new Cst.Tok(Cst.TokKind.NL, nl))));
-				}
-			}
+			ensureEndsWithNewlineBefore(doc, insertIdx, nl);
+			List<Cst.Item> lastMoved = itemsBefore(doc, insertIdx);
+			if (blankAfter && !endsWithBlankLine(lastMoved)) lastMoved.add(blankLine(nl));
 		}
 	}
 
@@ -220,8 +215,7 @@ final class CstSectionEditor {
 
 	private static Cst.Section createAndInsertSection(Cst.Doc doc, int insertIdx, boolean arrayTable,
 			DocPath path, String comment, byte[] nl) {
-		boolean blankAfter = insertIdx < doc.sections.size() || endsWithBlankLine(doc);
-		addSectionSeparatorBlankLineBefore(doc, insertIdx, nl);
+		boolean blankAfter = openGap(doc, insertIdx, nl);
 		List<Cst.TriviaLine> leadingComments = comment != null
 				? CstEntryEditor.buildCommentLines(CstEntryEditor.normalizeCommentInput(comment), new byte[0], nl) : List.of();
 		Cst.KeyPath headerKey = CstEntryEditor.buildDottedKeyPath(path);
@@ -232,9 +226,7 @@ final class CstSectionEditor {
 				List.of(), headerKey, List.of(),
 				new Cst.Tok(Cst.TokKind.PUNCT, closeBytes),
 				List.of(new Cst.Tok(Cst.TokKind.NL, nl)));
-		if (blankAfter) {
-			sec.items.add(new Cst.TriviaLine(List.of(new Cst.Tok(Cst.TokKind.NL, nl))));
-		}
+		if (blankAfter) sec.items.add(blankLine(nl));
 		doc.addSection(insertIdx, sec);
 		return sec;
 	}
@@ -357,12 +349,12 @@ final class CstSectionEditor {
 		}
 	}
 
-	private static List<Cst.Item> lastItems(Cst.Doc doc) {
-		return doc.sections.isEmpty() ? doc.rootItems : doc.sections.get(doc.sections.size() - 1).items;
+	/** Returns the items above the section at {@code sectionIdx}, or the last ones when it is the end of the document. */
+	private static List<Cst.Item> itemsBefore(Cst.Doc doc, int sectionIdx) {
+		return sectionIdx == 0 ? doc.rootItems : doc.sections.get(sectionIdx - 1).items;
 	}
 
-	private static boolean endsWithBlankLine(Cst.Doc doc) {
-		List<Cst.Item> items = lastItems(doc);
+	private static boolean endsWithBlankLine(List<Cst.Item> items) {
 		return isBlankLine(items, items.size() - 1);
 	}
 
@@ -370,18 +362,21 @@ final class CstSectionEditor {
 		return index >= 0 && index < items.size() && items.get(index) instanceof Cst.TriviaLine line && !line.hasComment();
 	}
 
-	private static void addSectionSeparatorBlankLineBefore(Cst.Doc doc, int sectionInsertIdx, byte[] nl) {
-		if (sectionInsertIdx == 0) {
-			if (doc.rootItems.isEmpty()) return;
-			Cst.Item last = doc.rootItems.get(doc.rootItems.size() - 1);
-			if (last instanceof Cst.TriviaLine tl && !tl.hasComment()) return;
-			doc.rootItems.add(new Cst.TriviaLine(List.of(new Cst.Tok(Cst.TokKind.NL, nl))));
-		} else {
-			List<Cst.Item> prevItems = doc.sections.get(sectionInsertIdx - 1).items;
-			if (!prevItems.isEmpty() && prevItems.get(prevItems.size() - 1) instanceof Cst.TriviaLine tl && !tl.hasComment()) {
-				return;
-			}
-			prevItems.add(new Cst.TriviaLine(List.of(new Cst.Tok(Cst.TokKind.NL, nl))));
-		}
+	private static Cst.TriviaLine blankLine(byte[] nl) {
+		return new Cst.TriviaLine(List.of(new Cst.Tok(Cst.TokKind.NL, nl)));
+	}
+
+	/**
+	 * Makes room for a section at {@code insertIdx} and returns whether a blank line belongs below it. Between two
+	 * sections the new one takes over the spacing they had, so removing it again gives back the same text. Only at the
+	 * end of the document does it get a blank line of its own.
+	 */
+	private static boolean openGap(Cst.Doc doc, int insertIdx, byte[] nl) {
+		List<Cst.Item> above = itemsBefore(doc, insertIdx);
+		boolean blankAbove = endsWithBlankLine(above);
+		boolean startOfDocument = insertIdx == 0 && above.isEmpty();
+		if (insertIdx < doc.sections.size()) return blankAbove || startOfDocument;
+		if (!blankAbove && !startOfDocument) above.add(blankLine(nl));
+		return blankAbove;
 	}
 }
