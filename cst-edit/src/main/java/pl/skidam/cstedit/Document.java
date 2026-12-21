@@ -8,7 +8,8 @@ import java.util.function.Consumer;
  *
  * <p>Every mutating operation is atomic: if an invalid argument, unsupported value type, or invalid
  * path throws {@link EditException}, the document's bytes and tree remain unchanged. Multiple
- * operations can be grouped into one atomic transaction with {@link #atomic(Consumer)}.
+ * operations can be grouped into one atomic transaction with {@link #atomic(Consumer)}. Edited
+ * output is parsed again before it is accepted, so it always reads back as the data that was written.
  * Implementations are not thread-safe.
  */
 public interface Document {
@@ -67,6 +68,24 @@ public interface Document {
 	 * @param value replacement value
 	 */
 	void set(DocPath path, Value value);
+
+	/**
+	 * Returns the source text of the value at {@code path}, spelled exactly as the document has it.
+	 * A table spread over TOML section headers is returned in its inline form.
+	 *
+	 * @param path existing target path (non-root)
+	 * @return source text of the value
+	 */
+	String source(DocPath path);
+
+	/**
+	 * Replaces the value at {@code path} with one value given as source text, keeping its spelling.
+	 * JSON text using syntax this document's dialect lacks is respelled in that dialect.
+	 *
+	 * @param path existing target path (non-root)
+	 * @param source source text of exactly one value, as returned by {@link #source(DocPath)}
+	 */
+	void setSource(DocPath path, String source);
 
 	/**
 	 * Inserts {@code value} into the array at {@code path} before {@code index}

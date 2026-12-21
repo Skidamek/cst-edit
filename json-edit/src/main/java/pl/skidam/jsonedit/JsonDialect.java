@@ -1,8 +1,5 @@
 package pl.skidam.jsonedit;
 
-import java.util.Locale;
-import java.util.Objects;
-
 /**
  * Capability profile governing which JSON / JSONC / JSON5 syntax features a parser accepts and a
  * lossless editor may emit.
@@ -19,7 +16,6 @@ import java.util.Objects;
  * @param multilineStrings allow backslash line continuations inside strings
  * @param extendedNumbers allow hex integers, leading {@code +}, leading/trailing decimal dots, {@code Infinity}, and {@code NaN}
  * @param json5Whitespace allow JSON5 Unicode whitespace characters (VT, FF, NBSP, BOM, LS, PS, Zs)
- * @param allowDuplicateKeys allow duplicate keys in objects (last wins on read; CST preserves all)
  */
 public record JsonDialect(
 		boolean comments,
@@ -28,51 +24,27 @@ public record JsonDialect(
 		boolean unquotedKeys,
 		boolean multilineStrings,
 		boolean extendedNumbers,
-		boolean json5Whitespace,
-		boolean allowDuplicateKeys) {
+		boolean json5Whitespace) {
 
 	/** Strict RFC 8259 JSON. */
 	public static final JsonDialect STRICT =
-			new JsonDialect(false, false, false, false, false, false, false, false);
+			new JsonDialect(false, false, false, false, false, false, false);
 
 	/** JSON with Comments and trailing commas (JSONC). */
 	public static final JsonDialect JSONC =
-			new JsonDialect(true, true, false, false, false, false, false, false);
+			new JsonDialect(true, true, false, false, false, false, false);
 
-	/** Full JSON5 specification (strict on duplicate keys). */
+	/** Full JSON5 specification. */
 	public static final JsonDialect JSON5 =
-			new JsonDialect(true, true, true, true, true, true, true, false);
+			new JsonDialect(true, true, true, true, true, true, true);
 
-	/**
-	 * Returns a default dialect for a filename or extension: {@code .json5} -> {@link #JSON5},
-	 * {@code .jsonc} -> {@link #JSONC}, everything else -> {@link #STRICT}.
-	 *
-	 * @param pathOrExtension file path or extension
-	 * @return matching preset dialect
-	 */
-	public static JsonDialect forExtension(String pathOrExtension) {
-		Objects.requireNonNull(pathOrExtension, "pathOrExtension");
-		String lower = pathOrExtension.toLowerCase(Locale.ROOT);
-		if (lower.endsWith(".json5") || lower.equals("json5")) return JSON5;
-		if (lower.endsWith(".jsonc") || lower.equals("jsonc")) return JSONC;
-		return STRICT;
-	}
-
-	/**
-	 * Returns a copy of this dialect with {@link #allowDuplicateKeys} set to {@code allow}.
-	 *
-	 * @param allow whether duplicate object keys are permitted
-	 * @return updated dialect
-	 */
-	public JsonDialect withAllowDuplicateKeys(boolean allow) {
-		return new JsonDialect(
-				comments,
-				trailingCommas,
-				singleQuotedStrings,
-				unquotedKeys,
-				multilineStrings,
-				extendedNumbers,
-				json5Whitespace,
-				allow);
+	boolean covers(JsonDialect other) {
+		return (comments || !other.comments)
+				&& (trailingCommas || !other.trailingCommas)
+				&& (singleQuotedStrings || !other.singleQuotedStrings)
+				&& (unquotedKeys || !other.unquotedKeys)
+				&& (multilineStrings || !other.multilineStrings)
+				&& (extendedNumbers || !other.extendedNumbers)
+				&& (json5Whitespace || !other.json5Whitespace);
 	}
 }

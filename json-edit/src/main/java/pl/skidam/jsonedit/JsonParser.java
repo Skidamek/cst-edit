@@ -1,6 +1,7 @@
 package pl.skidam.jsonedit;
 
 import pl.skidam.cstedit.ErrorKind;
+import pl.skidam.cstedit.ParseFailure;
 import pl.skidam.cstedit.Utf8;
 import pl.skidam.cstedit.Value;
 
@@ -93,8 +94,7 @@ final class JsonParser {
 						usedUnquotedKeys,
 						usedMultilineStrings,
 						usedExtendedNumbers,
-						usedJson5Whitespace,
-						dialect.allowDuplicateKeys())
+						usedJson5Whitespace)
 				: dialect;
 		return new Parsed(doc, effective);
 	}
@@ -138,7 +138,7 @@ final class JsonParser {
 		try {
 			advanceAscii(); // '{'
 			JsonCst.Obj obj = new JsonCst.Obj();
-			Set<String> seenKeys = dialect.allowDuplicateKeys() ? null : new HashSet<>();
+			Set<String> seenKeys = new HashSet<>();
 
 			while (true) {
 				byte[] leading = readTrivia();
@@ -157,8 +157,8 @@ final class JsonParser {
 				String key = parseObjectKey();
 				byte[] rawKey = Arrays.copyOfRange(input, keyStart, pos);
 
-				if (seenKeys != null && !seenKeys.add(key)) {
-					throw new JsonParseFailure(
+				if (!seenKeys.add(key)) {
+					throw new ParseFailure(
 							ErrorKind.DUPLICATE_KEY, "duplicate object key: " + key, keyLine, keyCol, keyStart);
 				}
 
@@ -197,7 +197,7 @@ final class JsonParser {
 					byte[] peekTrivia = readTrivia();
 					if (pos < input.length && input[pos] == '}') {
 						if (!dialect.trailingCommas()) {
-							throw new JsonParseFailure(
+							throw new ParseFailure(
 									ErrorKind.UNSUPPORTED_SYNTAX,
 									"trailing comma is not allowed in this dialect",
 									commaLine,
@@ -274,7 +274,7 @@ final class JsonParser {
 					byte[] peekTrivia = readTrivia();
 					if (pos < input.length && input[pos] == ']') {
 						if (!dialect.trailingCommas()) {
-							throw new JsonParseFailure(
+							throw new ParseFailure(
 									ErrorKind.UNSUPPORTED_SYNTAX,
 									"trailing comma is not allowed in this dialect",
 									commaLine,
@@ -562,7 +562,7 @@ final class JsonParser {
 		}
 
 		if (pos >= input.length) {
-			throw new JsonParseFailure(ErrorKind.INVALID_NUMBER, "incomplete number", startLine, startCol, start);
+			throw new ParseFailure(ErrorKind.INVALID_NUMBER, "incomplete number", startLine, startCol, start);
 		}
 
 		// Signed Infinity / NaN in JSON5
@@ -584,7 +584,7 @@ final class JsonParser {
 				String lit = new String(raw, StandardCharsets.UTF_8);
 				return new JsonCst.Scalar(raw, Value.floating(Double.NaN, lit));
 			}
-			throw new JsonParseFailure(ErrorKind.INVALID_NUMBER, "invalid numeric literal", startLine, startCol, start);
+			throw new ParseFailure(ErrorKind.INVALID_NUMBER, "invalid numeric literal", startLine, startCol, start);
 		}
 
 		// Hexadecimal integer in JSON5 (0x... / 0X...)
@@ -598,7 +598,7 @@ final class JsonParser {
 			int hexStart = pos;
 			while (pos < input.length && Utf8.isHex(input[pos])) advanceAscii();
 			if (pos == hexStart) {
-				throw new JsonParseFailure(ErrorKind.INVALID_NUMBER, "expected hex digits after 0x", startLine, startCol, start);
+				throw new ParseFailure(ErrorKind.INVALID_NUMBER, "expected hex digits after 0x", startLine, startCol, start);
 			}
 			byte[] raw = Arrays.copyOfRange(input, start, pos);
 			String lit = new String(raw, StandardCharsets.UTF_8);
@@ -618,7 +618,7 @@ final class JsonParser {
 			hasIntDigits = true;
 			advanceAscii();
 			if (pos < input.length && input[pos] >= '0' && input[pos] <= '9') {
-				throw new JsonParseFailure(ErrorKind.INVALID_NUMBER, "leading zeros are not allowed in numbers", startLine, startCol, start);
+				throw new ParseFailure(ErrorKind.INVALID_NUMBER, "leading zeros are not allowed in numbers", startLine, startCol, start);
 			}
 		} else if (input[pos] >= '1' && input[pos] <= '9') {
 			hasIntDigits = true;
@@ -639,13 +639,13 @@ final class JsonParser {
 			while (pos < input.length && input[pos] >= '0' && input[pos] <= '9') advanceAscii();
 			if (pos == fracStart) {
 				if (!hasIntDigits || !dialect.extendedNumbers()) {
-					throw new JsonParseFailure(
+					throw new ParseFailure(
 							ErrorKind.INVALID_NUMBER, "expected digits after decimal point", startLine, startCol, start);
 				}
 				usedExtendedNumbers = true;
 			}
 		} else if (!hasIntDigits) {
-			throw new JsonParseFailure(ErrorKind.INVALID_NUMBER, "invalid number", startLine, startCol, start);
+			throw new ParseFailure(ErrorKind.INVALID_NUMBER, "invalid number", startLine, startCol, start);
 		}
 
 		if (pos < input.length && (input[pos] == 'e' || input[pos] == 'E')) {
@@ -655,7 +655,7 @@ final class JsonParser {
 			int expStart = pos;
 			while (pos < input.length && input[pos] >= '0' && input[pos] <= '9') advanceAscii();
 			if (pos == expStart) {
-				throw new JsonParseFailure(ErrorKind.INVALID_NUMBER, "expected digits in exponent", startLine, startCol, start);
+				throw new ParseFailure(ErrorKind.INVALID_NUMBER, "expected digits in exponent", startLine, startCol, start);
 			}
 		}
 
@@ -673,7 +673,7 @@ final class JsonParser {
 			double d = Double.parseDouble(lit);
 			return new JsonCst.Scalar(raw, Value.floating(d, lit));
 		} catch (NumberFormatException e) {
-			throw new JsonParseFailure(ErrorKind.INVALID_NUMBER, "invalid number: " + lit, startLine, startCol, start);
+			throw new ParseFailure(ErrorKind.INVALID_NUMBER, "invalid number: " + lit, startLine, startCol, start);
 		}
 	}
 
@@ -793,7 +793,7 @@ final class JsonParser {
 				advanceCodePoint();
 			}
 		}
-		throw new JsonParseFailure(
+		throw new ParseFailure(
 				ErrorKind.UNTERMINATED_CONTAINER, "unterminated block comment", startLine, startCol, startPos);
 	}
 
@@ -891,11 +891,11 @@ final class JsonParser {
 		col++;
 	}
 
-	private JsonParseFailure fail(ErrorKind kind, String message) {
-		return new JsonParseFailure(kind, message, line, col, pos);
+	private ParseFailure fail(ErrorKind kind, String message) {
+		return new ParseFailure(kind, message, line, col, pos);
 	}
 
-	private JsonParseFailure failAtOffset(ErrorKind kind, String message, int targetOffset) {
+	private ParseFailure failAtOffset(ErrorKind kind, String message, int targetOffset) {
 		int l = 1;
 		int c = 1;
 		int i = 0;
@@ -919,7 +919,7 @@ final class JsonParser {
 				i += len;
 			}
 		}
-		return new JsonParseFailure(kind, message, l, c, targetOffset);
+		return new ParseFailure(kind, message, l, c, targetOffset);
 	}
 
 	private static byte[] concatBytes(byte[] a, byte[] b) {

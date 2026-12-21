@@ -37,7 +37,7 @@ class MaterializeTest {
 				.put(DocPath.of("a", "sub", "nested", "w"), "doc w")
 				.build();
 
-		doc.atomicEdit(() -> DocumentEditor.materialize(doc.cst(), DocPath.of("a"), additions, comments));
+		doc.materialize(DocPath.of("a"), additions, comments);
 
 		String out = text(doc);
 		assertTrue(out.contains("x = 1 # keep"), out);
@@ -55,9 +55,9 @@ class MaterializeTest {
 		Value.Obj additions = Value.obj().put("y", Value.integer(3));
 		Comments comments = Comments.builder().put(DocPath.of("a", "y"), "schema y").build();
 
-		doc.atomicEdit(() -> DocumentEditor.materialize(doc.cst(), DocPath.of("a"), additions, comments));
+		doc.materialize(DocPath.of("a"), additions, comments);
 		byte[] once = doc.text();
-		doc.atomicEdit(() -> DocumentEditor.materialize(doc.cst(), DocPath.of("a"), additions, comments));
+		doc.materialize(DocPath.of("a"), additions, comments);
 
 		assertTrue(text(doc).contains("# user note\ny = 3"), text(doc));
 		assertArrayEquals(once, doc.text());
@@ -72,14 +72,12 @@ class MaterializeTest {
 				.put(DocPath.of("outer", "inner", "k"), "k doc")
 				.build();
 
-		empty.atomicEdit(() -> DocumentEditor.materialize(empty.cst(), DocPath.of("outer", "inner"),
-				Value.obj().put("k", Value.integer(1)), comments));
+		empty.materialize(DocPath.of("outer", "inner"), Value.obj().put("k", Value.integer(1)), comments);
 		assertEquals("# outer doc\n[outer]\n\n# inner doc\n[outer.inner]\n# k doc\nk = 1\n", text(empty));
 
 		TomlDocument conflict = doc("root = 1\n");
-		assertThrows(EditException.class, () -> conflict.atomicEdit(() ->
-				DocumentEditor.materialize(conflict.cst(), DocPath.of("root"),
-						Value.obj().put("x", Value.integer(1)), Comments.NONE)));
+		assertThrows(EditException.class, () ->
+				conflict.materialize(DocPath.of("root"), Value.obj().put("x", Value.integer(1)), Comments.NONE));
 		assertEquals("root = 1\n", text(conflict));
 	}
 }

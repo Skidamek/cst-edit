@@ -160,7 +160,13 @@ final class CstSectionEditor {
 		removeSubtree(doc, aot.path().appended(index));
 	}
 
-	static void reconcileArrayOfTables(Cst.Doc doc, DocPath path, Value.Arr docArr, Value.Arr modelArr, ReconcilePolicy policy) {
+	/** Aligns the members of one existing table in place. */
+	interface MemberReconciler {
+		void reconcile(DocPath path, Value.Obj current, Value.Obj model);
+	}
+
+	static void reconcileArrayOfTables(Cst.Doc doc, DocPath path, Value.Arr docArr, Value.Arr modelArr, ReconcilePolicy policy,
+			MemberReconciler members) {
 		if (modelArr.isEmpty()) {
 			if (policy == ReconcilePolicy.SYNC) CstEntryEditor.set(doc, path, modelArr);
 			return;
@@ -231,7 +237,7 @@ final class CstSectionEditor {
 				Value.Obj mt = (Value.Obj) modelElems.get(mStart + k);
 				DocPath elemPath = path.appended(dStart + k);
 				if (canConvergeInPlace(dt, mt)) {
-					DocumentEditor.reconcileTable(doc, elemPath, dt, mt, policy);
+					members.reconcile(elemPath, dt, mt);
 				} else {
 					replaceSectionBody(doc, requireAot(doc, path).sections().get(dStart + k), elemPath, mt);
 				}
@@ -250,7 +256,7 @@ final class CstSectionEditor {
 	}
 
 	/**
-	 * Returns {@code true} when {@link DocumentEditor#reconcileTable} under {@link ReconcilePolicy#SYNC}
+	 * Returns {@code true} when member reconciliation under {@link ReconcilePolicy#SYNC}
 	 * will converge {@code docTbl} to be semantically equal to {@code modelTbl} (guaranteeing INV-2/INV-3).
 	 */
 	private static boolean canConvergeInPlace(Value.Obj docTbl, Value.Obj modelTbl) {

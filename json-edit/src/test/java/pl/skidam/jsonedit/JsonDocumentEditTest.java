@@ -78,7 +78,7 @@ class JsonDocumentEditTest {
 	@Test
 	void removingLastMemberPreservesInlineCommentAndStripsCommaInStrictJson() {
 		String jsonc = "{\n  \"a\": 1, // keep me\n  \"b\": 2\n}\n";
-		JsonDocument doc = JsonEdit.parse(jsonc, new JsonDialect(true, false, false, false, false, false, false, false)).document();
+		JsonDocument doc = JsonEdit.parse(jsonc, new JsonDialect(true, false, false, false, false, false, false)).document();
 
 		doc.removeMember(DocPath.of("b"));
 		assertEquals("{\n  \"a\": 1 // keep me\n}\n", doc.textString());
@@ -131,6 +131,26 @@ class JsonDocumentEditTest {
 		assertThrows(EditException.class, () -> strict.set(DocPath.of("a"), Value.floating(Double.NaN)));
 		assertThrows(EditException.class, () -> strict.set(DocPath.of("a"), Value.floating(Double.POSITIVE_INFINITY)));
 		assertEquals("{\"a\": 1}", strict.textString());
+	}
+
+	@Test
+	void sourceTextKeepsItsSpellingWithinTheDialect() {
+		JsonDocument doc = JsonEdit.parse("{\"text\": \"\\u0027x\", \"rate\": 0.80, \"list\": [ 1,2 ]}").document();
+		String before = doc.textString();
+		for (String key : doc.tree().members().keySet()) doc.setSource(DocPath.of(key), doc.source(DocPath.of(key)));
+		assertEquals(before, doc.textString());
+
+		doc.setSource(DocPath.of("rate"), "1.50");
+		doc.setSource(DocPath.of("list"), "['a', /* b */ 'c',]"); // JSON5 text is respelled for a strict document
+		assertEquals("{\"text\": \"\\u0027x\", \"rate\": 1.50, \"list\": [\"a\", \"c\"]}", doc.textString());
+		assertThrows(EditException.class, () -> doc.setSource(DocPath.of("rate"), "1, \"b\": 2"));
+	}
+
+	@Test
+	void reconcilingEveryElementAwayKeepsTheListLayout() {
+		JsonDocument doc = JsonEdit.parse("{\n  \"packs\": [\n    \"a\",\n    \"b\"\n  ]\n}\n").document();
+		doc.reconcile(Value.obj().put("packs", Value.arr(Value.str("c"), Value.str("d"))), ReconcilePolicy.SYNC);
+		assertEquals("{\n  \"packs\": [\n    \"c\",\n    \"d\"\n  ]\n}\n", doc.textString());
 	}
 
 	@Test

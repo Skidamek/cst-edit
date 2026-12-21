@@ -2,7 +2,6 @@ package pl.skidam.tomledit;
 
 import pl.skidam.cstedit.*;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
 /** Public entry point for parsing and canonical TOML writing. */
@@ -17,7 +16,8 @@ public final class TomlEdit {
 	 */
 	public static ParseResult<TomlDocument> parse(byte[] bytes) {
 		Objects.requireNonNull(bytes, "bytes");
-		return parseOwned(bytes.clone());
+		byte[] owned = bytes.clone();
+		return ParseResult.of(() -> new TomlDocument(TomlParser.parse(owned), owned));
 	}
 
 	/**
@@ -28,12 +28,7 @@ public final class TomlEdit {
 	 * @return a {@link TomlDocument} on success or a positioned {@link ParseError} on syntax/UTF-8 failure
 	 */
 	public static ParseResult<TomlDocument> parse(String text) {
-		Objects.requireNonNull(text, "text");
-		int bad = Utf8.firstUnpairedSurrogate(text);
-		if (bad >= 0) {
-			return ParseResult.err(Utf8.unpairedSurrogateError(text, bad));
-		}
-		return parseOwned(text.getBytes(StandardCharsets.UTF_8));
+		return ParseResult.ofText(text, TomlEdit::parse);
 	}
 
 	/**
@@ -77,14 +72,4 @@ public final class TomlEdit {
 	public static String canonicalString(Value.Obj root, Comments comments) {
 		return CanonicalWriter.writeString(root, comments);
 	}
-
-	private static ParseResult<TomlDocument> parseOwned(byte[] owned) {
-		try {
-			Cst.Doc doc = TomlParser.parse(owned);
-			return ParseResult.ok(new TomlDocument(doc, owned));
-		} catch (ParseFailure failure) {
-			return ParseResult.err(failure.toParseError());
-		}
-	}
-
 }

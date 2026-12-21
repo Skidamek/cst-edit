@@ -220,7 +220,7 @@ final class Cst {
 
 	static Val parseInlineVal(Value value) {
 		String rendered = CanonicalWriter.formatInline(value);
-		return TomlParser.parseValueFragment(rendered.getBytes(StandardCharsets.UTF_8));
+		return TomlParser.parseValue(rendered.getBytes(StandardCharsets.UTF_8));
 	}
 
 	static List<Tok> eqTrivia() {
@@ -290,6 +290,15 @@ final class Cst {
 		return sink.out;
 	}
 
+	static String render(Val val) {
+		ByteSink sink = new ByteSink();
+		walkVal(val, sink);
+		sink.out = new byte[sink.offset];
+		sink.offset = 0;
+		walkVal(val, sink);
+		return new String(sink.out, StandardCharsets.UTF_8);
+	}
+
 	private static void walkDoc(Doc doc, ByteSink sink) {
 		if (doc.bom != null) sink.accept(doc.bom);
 		for (Item item : doc.rootItems) walkItem(item, sink);
@@ -357,56 +366,6 @@ final class Cst {
 
 	private static void walkToks(List<Tok> toks, ByteSink sink) {
 		for (Tok tok : toks) sink.accept(tok);
-	}
-
-	// ------------------------------------------------------------------ depth validation
-
-	/**
-	 * Verifies that container nesting and dotted-key depths stay within {@code maxDepth} so every
-	 * mutated CST remains parseable by {@link TomlParser} (INV-6).
-	 */
-	static void validateDepth(Doc doc, int maxDepth) {
-		for (Item item : doc.rootItems) {
-			if (item instanceof Entry entry) validateEntryDepth(entry, maxDepth);
-		}
-		for (Section section : doc.sections) {
-			if (section.headerKey.keys.size() > maxDepth) {
-				throw new EditException("TOML key nesting exceeds " + maxDepth);
-			}
-			for (Item item : section.items) {
-				if (item instanceof Entry entry) validateEntryDepth(entry, maxDepth);
-			}
-		}
-	}
-
-	private static void validateEntryDepth(Entry entry, int maxDepth) {
-		if (entry.key.keys.size() > maxDepth) {
-			throw new EditException("TOML key nesting exceeds " + maxDepth);
-		}
-		validateValDepth(entry.value, 0, maxDepth);
-	}
-
-	private static void validateValDepth(Val val, int depth, int maxDepth) {
-		if (val instanceof Arr arr) {
-			int next = depth + 1;
-			if (next > maxDepth) {
-				throw new EditException("TOML container nesting exceeds " + maxDepth);
-			}
-			for (ArrayItem item : arr.items) {
-				validateValDepth(item.value, next, maxDepth);
-			}
-		} else if (val instanceof InlineTable tbl) {
-			int next = depth + 1;
-			if (next > maxDepth) {
-				throw new EditException("TOML container nesting exceeds " + maxDepth);
-			}
-			for (InlineEntry entry : tbl.entries) {
-				if (entry.key.keys.size() > maxDepth) {
-					throw new EditException("TOML key nesting exceeds " + maxDepth);
-				}
-				validateValDepth(entry.value, next, maxDepth);
-			}
-		}
 	}
 
 	// ------------------------------------------------------------------ semantic derivation

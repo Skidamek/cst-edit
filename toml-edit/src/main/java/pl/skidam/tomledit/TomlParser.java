@@ -66,17 +66,11 @@ final class TomlParser {
 		return new TomlParser(bytes).parseDoc();
 	}
 
-	/** Parses a freshly rendered canonical inline value into a {@link Cst.Val}. */
-	static Cst.Val parseValueFragment(byte[] bytes) {
-		int invalid = Utf8.firstInvalidOffset(bytes);
-		if (invalid >= 0) {
-			throw new IllegalStateException("writer emitted invalid UTF-8 value fragment");
-		}
+	/** Parses exactly one value from valid UTF-8 with nothing around it. */
+	static Cst.Val parseValue(byte[] bytes) {
 		TomlParser parser = new TomlParser(bytes);
 		Cst.Val val = parser.parseValue();
-		if (!parser.lex.eof()) {
-			throw new IllegalStateException("writer emitted trailing bytes in value fragment");
-		}
+		if (!parser.lex.eof()) throw parser.lex.fail(ErrorKind.UNEXPECTED_TOKEN, "unexpected content after value");
 		return val;
 	}
 

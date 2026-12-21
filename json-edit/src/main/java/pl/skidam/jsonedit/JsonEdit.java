@@ -2,7 +2,6 @@ package pl.skidam.jsonedit;
 
 import pl.skidam.cstedit.Comments;
 import pl.skidam.cstedit.ParseResult;
-import pl.skidam.cstedit.Utf8;
 import pl.skidam.cstedit.Value;
 
 import java.nio.charset.StandardCharsets;
@@ -45,12 +44,7 @@ public final class JsonEdit {
 		Objects.requireNonNull(bytes, "bytes");
 		Objects.requireNonNull(dialect, "dialect");
 		byte[] owned = bytes.clone();
-		try {
-			JsonCst.Doc doc = JsonParser.parse(owned, dialect);
-			return ParseResult.ok(new JsonDocument(doc, dialect, owned));
-		} catch (JsonParseFailure failure) {
-			return ParseResult.err(failure.toParseError());
-		}
+		return ParseResult.of(() -> new JsonDocument(JsonParser.parse(owned, dialect), dialect, owned));
 	}
 
 	/**
@@ -62,19 +56,7 @@ public final class JsonEdit {
 	 * @return parsed {@link JsonDocument} or positioned parse error
 	 */
 	public static ParseResult<JsonDocument> parse(String text, JsonDialect dialect) {
-		Objects.requireNonNull(text, "text");
-		Objects.requireNonNull(dialect, "dialect");
-		int bad = Utf8.firstUnpairedSurrogate(text);
-		if (bad >= 0) {
-			return ParseResult.err(Utf8.unpairedSurrogateError(text, bad));
-		}
-		byte[] owned = text.getBytes(StandardCharsets.UTF_8);
-		try {
-			JsonCst.Doc doc = JsonParser.parse(owned, dialect);
-			return ParseResult.ok(new JsonDocument(doc, dialect, owned));
-		} catch (JsonParseFailure failure) {
-			return ParseResult.err(failure.toParseError());
-		}
+		return ParseResult.ofText(text, bytes -> parse(bytes, dialect));
 	}
 
 	/**
@@ -89,12 +71,10 @@ public final class JsonEdit {
 	public static ParseResult<JsonDocument> parseAuto(byte[] bytes) {
 		Objects.requireNonNull(bytes, "bytes");
 		byte[] owned = bytes.clone();
-		try {
+		return ParseResult.of(() -> {
 			JsonParser.Parsed parsed = JsonParser.parseAuto(owned);
-			return ParseResult.ok(new JsonDocument(parsed.doc(), parsed.detectedDialect(), owned));
-		} catch (JsonParseFailure failure) {
-			return ParseResult.err(failure.toParseError());
-		}
+			return new JsonDocument(parsed.doc(), parsed.detectedDialect(), owned);
+		});
 	}
 
 	/**
@@ -105,18 +85,7 @@ public final class JsonEdit {
 	 * @return parsed {@link JsonDocument} with minimal detected dialect, or positioned parse error
 	 */
 	public static ParseResult<JsonDocument> parseAuto(String text) {
-		Objects.requireNonNull(text, "text");
-		int bad = Utf8.firstUnpairedSurrogate(text);
-		if (bad >= 0) {
-			return ParseResult.err(Utf8.unpairedSurrogateError(text, bad));
-		}
-		byte[] owned = text.getBytes(StandardCharsets.UTF_8);
-		try {
-			JsonParser.Parsed parsed = JsonParser.parseAuto(owned);
-			return ParseResult.ok(new JsonDocument(parsed.doc(), parsed.detectedDialect(), owned));
-		} catch (JsonParseFailure failure) {
-			return ParseResult.err(failure.toParseError());
-		}
+		return ParseResult.ofText(text, JsonEdit::parseAuto);
 	}
 
 	/**

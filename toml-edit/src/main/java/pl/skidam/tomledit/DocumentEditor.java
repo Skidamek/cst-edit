@@ -7,62 +7,11 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * High-level document operations: {@code reconcile}, additive {@code materialize}, {@code ensure},
- * {@code rename}, and {@code remove}, composed over {@link CstNavigator}, {@link CstEntryEditor},
+ * TOML-aware {@code materialize} and {@code rename}, composed over {@link CstNavigator}, {@link CstEntryEditor},
  * {@link CstSectionEditor}, {@link CstInlineTableEditor}, and {@link CstArrayEditor}.
  */
 final class DocumentEditor {
 	private DocumentEditor() {}
-
-	static void reconcile(Cst.Doc doc, Value.Obj model, ReconcilePolicy policy) {
-		reconcile(doc, Cst.toTable(doc), model, policy);
-	}
-
-	static void reconcile(Cst.Doc doc, Value.Obj current, Value.Obj model, ReconcilePolicy policy) {
-		reconcileTable(doc, DocPath.root(), current, model, policy);
-	}
-
-	static void reconcileTable(Cst.Doc doc, DocPath path, Value.Obj current, Value.Obj model, ReconcilePolicy policy) {
-		for (Map.Entry<String, Value> entry : current.members().entrySet()) {
-			String key = entry.getKey();
-			Value modelVal = model.get(key);
-			if (modelVal == null) continue; // unknown/stale keys in document stay untouched
-			Value docVal = entry.getValue();
-			if (docVal.equals(modelVal)) continue;
-
-			DocPath childPath = path.appended(key);
-			if (docVal instanceof Value.Obj docTbl && modelVal instanceof Value.Obj modelTbl) {
-				reconcileTable(doc, childPath, docTbl, modelTbl, policy);
-			} else if (docVal instanceof Value.Arr docArr && modelVal instanceof Value.Arr modelArr) {
-				reconcileArrayAtPath(doc, childPath, docArr, modelArr, policy);
-			} else {
-				CstEntryEditor.set(doc, childPath, modelVal);
-			}
-		}
-	}
-
-	private static void reconcileArrayAtPath(Cst.Doc doc, DocPath path, Value.Arr docArr, Value.Arr modelArr, ReconcilePolicy policy) {
-		CstNavigator.Target target = CstNavigator.resolve(doc, path);
-		if (target == null) return;
-		byte[] docNl = CstEntryEditor.detectDocNewline(doc);
-		Cst.Arr arr = target.asArray();
-		if (arr != null) {
-			CstArrayEditor.reconcile(arr, modelArr, docNl, policy);
-			return;
-		}
-		if (target instanceof CstNavigator.ArrayOfTablesTarget) {
-			CstSectionEditor.reconcileArrayOfTables(doc, path, docArr, modelArr, policy);
-			return;
-		}
-		CstEntryEditor.set(doc, path, modelArr);
-	}
-
-	static void ensure(Cst.Doc doc, DocPath path, Value defaultValue, String comment) {
-		String key = requireMemberPath(path);
-		if (CstNavigator.resolve(doc, path) != null) return;
-		Comments comments = comment == null ? Comments.NONE : Comments.of(null, Map.of(path, comment));
-		materialize(doc, path.parent(), Value.obj().put(key, defaultValue), comments);
-	}
 
 	/**
 	 * Additively materializes {@code additions} under {@code absPrefix}, attaching any comments from
@@ -71,7 +20,6 @@ final class DocumentEditor {
 	 * section tree without empty intermediate headers unless documented by {@code comments}.
 	 */
 	static void materialize(Cst.Doc doc, DocPath absPrefix, Value.Obj additions, Comments comments) {
-		if (additions.isEmpty()) return;
 		CstNavigator.Target target = CstNavigator.resolve(doc, absPrefix);
 		if (target == null) {
 			insertAtMissingPrefix(doc, absPrefix, additions, comments);
@@ -147,14 +95,8 @@ final class DocumentEditor {
 	}
 
 	static void rename(Cst.Doc doc, DocPath from, DocPath to) {
-		requireMemberPath(from);
-		String toKey = requireMemberPath(to);
-		if (from.equals(to)) return;
-		if (to.startsWith(from) || from.startsWith(to)) {
-			throw new EditException("rename source and destination cannot overlap: " + from + " -> " + to, to);
-		}
-		CstNavigator.Target fromTarget = CstNavigator.resolve(doc, from);
-		if (fromTarget == null) return; // absent source: no-op
+		String toKey = CstEntryEditor.requireKeySegment(to.last(), to);
+		CstNavigator.Target fromTarget = CstNavigator.requireTarget(doc, from);
 
 		validateDestinationAncestors(doc, to.parent());
 
@@ -207,12 +149,6 @@ final class DocumentEditor {
 		CstEntryEditor.insertMemberValue(doc, to.parent(), toKey, carried, preservedVal, comments, trailingNote);
 	}
 
-	static void remove(Cst.Doc doc, DocPath path) {
-		requireMemberPath(path);
-		if (CstNavigator.resolve(doc, path) == null) return;
-		CstEntryEditor.removeMember(doc, path);
-	}
-
 	static void ensureAncestors(Cst.Doc doc, DocPath prefix) {
 		walkAncestors(doc, prefix, true);
 	}
@@ -255,12 +191,5 @@ final class DocumentEditor {
 				cur = next;
 			}
 		}
-	}
-
-	private static String requireMemberPath(DocPath path) {
-		if (path.isRoot() || !(path.last() instanceof DocPath.Segment.Key key)) {
-			throw new EditException("operation addresses table members, not root or array elements: " + path, path);
-		}
-		return key.name();
 	}
 }

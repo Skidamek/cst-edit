@@ -4,6 +4,7 @@ import pl.skidam.cstedit.*;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -47,6 +48,32 @@ class EditPropertyTest {
 					assertInvariants(doc, seedIdx, trialIdx, stepIdx);
 				}
 			}
+		}
+	}
+
+	@Test
+	void sourceTextRoundTripsAndKeepsItsSpelling() {
+		TomlDocument doc = TomlEdit.parse("""
+				hex = 0xFF # note
+				rate = 1_000.50
+				list = [ 'a',
+				  "b", # why
+				]
+				inline = { x = 1, y.z = 'q' }
+
+				[[servers]]
+				port = 8_0
+				""").document();
+		byte[] before = doc.text();
+		List<DocPath> paths = new ArrayList<>();
+		collectPaths(doc.tree(), DocPath.root(), paths, new ArrayList<>(), new ArrayList<>());
+		for (DocPath path : paths) doc.setSource(path, doc.source(path));
+		assertArrayEquals(before, doc.text());
+
+		doc.setSource(DocPath.of("hex"), "0b1010_0000");
+		assertTrue(doc.textString().startsWith("hex = 0b1010_0000 # note\n"));
+		for (String bad : List.of("", "1 2", "[1", "1 # x", "a = 1")) {
+			assertThrows(EditException.class, () -> doc.setSource(DocPath.of("rate"), bad), bad);
 		}
 	}
 

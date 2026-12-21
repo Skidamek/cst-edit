@@ -1,9 +1,9 @@
 package pl.skidam.jsonedit;
 
-import pl.skidam.cstedit.EditException;
 import pl.skidam.cstedit.Value;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -90,6 +90,12 @@ final class JsonCst {
 		return out.toByteArray();
 	}
 
+	static String render(Val val) {
+		ByteArrayOutputStream out = new ByteArrayOutputStream(32);
+		renderVal(out, val);
+		return out.toString(StandardCharsets.UTF_8);
+	}
+
 	private static void renderVal(ByteArrayOutputStream out, Val val) {
 		if (val instanceof Scalar s) {
 			writeBytes(out, s.raw);
@@ -151,27 +157,5 @@ final class JsonCst {
 			return out;
 		}
 		throw new IllegalStateException("unexpected CST node: " + val);
-	}
-
-	static void validateDepth(Doc doc, int maxDepth) {
-		validateDepth(doc.root, 0, maxDepth);
-	}
-
-	private static void validateDepth(Val val, int depth, int maxDepth) {
-		if (val instanceof Obj o) {
-			if (depth > maxDepth) {
-				throw new EditException("JSON container nesting exceeds " + maxDepth);
-			}
-			for (Member m : o.members) {
-				validateDepth(m.value, depth + 1, maxDepth);
-			}
-		} else if (val instanceof Arr a) {
-			if (depth > maxDepth) {
-				throw new EditException("JSON container nesting exceeds " + maxDepth);
-			}
-			for (Elem e : a.elements) {
-				validateDepth(e.value, depth + 1, maxDepth);
-			}
-		}
 	}
 }

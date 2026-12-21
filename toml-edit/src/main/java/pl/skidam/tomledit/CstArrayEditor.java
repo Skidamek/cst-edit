@@ -3,14 +3,10 @@ package pl.skidam.tomledit;
 import pl.skidam.cstedit.*;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 /**
- * Surgical array editor over {@link Cst.Arr}: handles {@code arrayInsert}, {@code arrayRemove},
- * and LCS reconciliation ({@link ReconcilePolicy#SYNC} and {@link ReconcilePolicy#INSERT_ONLY})
- * while preserving inline vs. vertical layout, indentation, line endings, and per-element comments.
+ * Surgical array editor over {@link Cst.Arr}: inserts and removes elements while preserving inline vs. vertical layout, indentation, line endings, and per-element comments.
  */
 final class CstArrayEditor {
 	private CstArrayEditor() {}
@@ -82,70 +78,6 @@ final class CstArrayEditor {
 					byte[] nl = detectNewline(arr, new byte[] {'\n'});
 					newLast.trailingSameLineTrivia.add(new Cst.Tok(Cst.TokKind.NL, nl));
 				}
-			}
-		}
-	}
-
-	static void reconcile(Cst.Arr arr, Value.Arr target, byte[] docNl, ReconcilePolicy policy) {
-		Value currentVal = Cst.toValue(arr);
-		if (currentVal.equals(target)) return;
-
-		List<Value> docElems = ((Value.Arr) currentVal).elements();
-		List<Value> targetElems = target.elements();
-		List<int[]> matches = Lcs.matches(docElems, targetElems);
-
-		if (matches == null) {
-			// Over LCS budget
-			if (policy == ReconcilePolicy.SYNC) {
-				arr.items.clear();
-				arr.trailingTrivia.clear();
-				for (int i = 0; i < targetElems.size(); i++) {
-					arrayInsert(arr, i, targetElems.get(i), docNl, null);
-				}
-			} else {
-				// INSERT_ONLY budget fallback: append only target elements not already present (idempotent!)
-				Set<Value> existing = new HashSet<>(docElems);
-				for (Value elem : targetElems) {
-					if (!existing.contains(elem)) {
-						arrayInsert(arr, arr.items.size(), elem, docNl, null);
-						existing.add(elem);
-					}
-				}
-			}
-			return;
-		}
-
-		if (policy == ReconcilePolicy.SYNC) {
-			// Pass 1: remove unmatched doc elements right-to-left (preserves kept elements' comments and layout)
-			boolean[] docMatched = new boolean[docElems.size()];
-			boolean[] targetMatched = new boolean[targetElems.size()];
-			for (int[] pair : matches) {
-				docMatched[pair[0]] = true;
-				targetMatched[pair[1]] = true;
-			}
-			for (int i = docElems.size() - 1; i >= 0; i--) {
-				if (!docMatched[i]) arrayRemove(arr, i, null);
-			}
-			// Pass 2: insert unmatched target elements at their exact target indices left-to-right
-			for (int j = 0; j < targetElems.size(); j++) {
-				if (!targetMatched[j]) arrayInsert(arr, j, targetElems.get(j), docNl, null);
-			}
-		} else {
-			// INSERT_ONLY: insert unmatched target elements ahead of the next matched doc element (or at tail)
-			int inserted = 0;
-			int prevTarget = -1;
-			for (int[] pair : matches) {
-				int docPos = pair[0] + inserted;
-				int targetPos = pair[1];
-				for (int j = prevTarget + 1; j < targetPos; j++) {
-					arrayInsert(arr, docPos, targetElems.get(j), docNl, null);
-					docPos++;
-					inserted++;
-				}
-				prevTarget = targetPos;
-			}
-			for (int j = prevTarget + 1; j < targetElems.size(); j++) {
-				arrayInsert(arr, arr.items.size(), targetElems.get(j), docNl, null);
 			}
 		}
 	}
