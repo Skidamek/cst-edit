@@ -1,4 +1,7 @@
-package pl.skidam.cstedit;
+package pl.skidam.cstedit.internal;
+
+import pl.skidam.cstedit.EditException;
+import pl.skidam.cstedit.Value;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -7,7 +10,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Locale;
 
-/** RFC 3339 temporal validation and canonical formatting shared by {@link Value} and adapters. */
+/** Checks and formats dates and times. */
 public final class TemporalFormat {
 	private TemporalFormat() {}
 
@@ -19,7 +22,7 @@ public final class TemporalFormat {
 	 */
 	public static void validateYear(int year) {
 		if (year < 0 || year > 9999) {
-			throw new EditException("RFC 3339 dates require 4-digit year 0000..9999, got: " + year);
+			throw new EditException("dates require 4-digit year 0000..9999, got: " + year);
 		}
 	}
 
@@ -31,7 +34,7 @@ public final class TemporalFormat {
 	 */
 	public static void validateOffset(ZoneOffset offset) {
 		if (offset.getTotalSeconds() % 60 != 0) {
-			throw new EditException("RFC 3339 timezone offsets cannot include seconds, got: " + offset);
+			throw new EditException("timezone offsets cannot include seconds, got: " + offset);
 		}
 	}
 
@@ -82,7 +85,7 @@ public final class TemporalFormat {
 	}
 
 	/**
-	 * Formats {@code odt} as RFC 3339 offset date-time.
+	 * Formats {@code odt} as a date and time with an offset.
 	 *
 	 * @param odt offset date-time
 	 * @return formatted offset date-time string

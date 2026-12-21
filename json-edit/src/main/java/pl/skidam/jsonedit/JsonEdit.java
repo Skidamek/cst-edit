@@ -3,158 +3,120 @@ package pl.skidam.jsonedit;
 import pl.skidam.cstedit.Comments;
 import pl.skidam.cstedit.ParseResult;
 import pl.skidam.cstedit.Value;
+import pl.skidam.cstedit.internal.Parsing;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
-/**
- * Public entry point for lossless JSON, JSONC, and JSON5 parsing and canonical serialization.
- */
+/** Reads and writes JSON files, with or without comments, and JSON5 files. */
 public final class JsonEdit {
 	private JsonEdit() {}
 
 	/**
-	 * Parses a strict RFC 8259 UTF-8 JSON document.
+	 * Parses a JSON, JSONC, or JSON5 file. The document allows what the file already uses: a file with
+	 * comments may get more of them, and a plain JSON file stays plain JSON.
 	 *
-	 * @param bytes raw UTF-8 bytes
-	 * @return parsed {@link JsonDocument} or positioned parse error
+	 * @param bytes UTF-8 file content
+	 * @return the document, or the position and reason of the first error
 	 */
 	public static ParseResult<JsonDocument> parse(byte[] bytes) {
-		return parse(bytes, JsonDialect.STRICT);
+		return Parsing.bytes(bytes, JsonEdit::detect);
 	}
 
 	/**
-	 * Parses a strict RFC 8259 JSON document from a Java {@link String}.
+	 * Parses JSON, JSONC, or JSON5 text, like {@link #parse(byte[])}.
 	 *
-	 * @param text JSON source text
-	 * @return parsed {@link JsonDocument} or positioned parse error
+	 * @param text JSON text
+	 * @return the document, or the position and reason of the first error
 	 */
 	public static ParseResult<JsonDocument> parse(String text) {
-		return parse(text, JsonDialect.STRICT);
+		return Parsing.text(text, JsonEdit::detect);
 	}
 
 	/**
-	 * Parses a UTF-8 JSON/JSONC/JSON5 document under an explicit {@link JsonDialect}.
+	 * Parses a file that must follow {@code dialect}. Use {@link JsonDialect#STRICT} to refuse comments,
+	 * or {@link JsonDialect#JSONC} to allow adding comments to a file that has none yet.
 	 *
-	 * @param bytes raw UTF-8 bytes
-	 * @param dialect capability profile
-	 * @return parsed {@link JsonDocument} or positioned parse error
+	 * @param bytes UTF-8 file content
+	 * @param dialect syntax the file and later edits may use
+	 * @return the document, or the position and reason of the first error
 	 */
 	public static ParseResult<JsonDocument> parse(byte[] bytes, JsonDialect dialect) {
-		Objects.requireNonNull(bytes, "bytes");
 		Objects.requireNonNull(dialect, "dialect");
-		byte[] owned = bytes.clone();
-		return ParseResult.of(() -> new JsonDocument(JsonParser.parse(owned, dialect), dialect, owned));
+		return Parsing.bytes(bytes, owned -> document(owned, dialect));
 	}
 
 	/**
-	 * Parses a JSON/JSONC/JSON5 document from a Java {@link String} under an explicit
-	 * {@link JsonDialect}.
+	 * Parses text that must follow {@code dialect}, like {@link #parse(byte[], JsonDialect)}.
 	 *
-	 * @param text source text
-	 * @param dialect capability profile
-	 * @return parsed {@link JsonDocument} or positioned parse error
+	 * @param text JSON text
+	 * @param dialect syntax the text and later edits may use
+	 * @return the document, or the position and reason of the first error
 	 */
 	public static ParseResult<JsonDocument> parse(String text, JsonDialect dialect) {
-		return ParseResult.ofText(text, bytes -> parse(bytes, dialect));
+		Objects.requireNonNull(dialect, "dialect");
+		return Parsing.text(text, owned -> document(owned, dialect));
+	}
+
+	private static JsonDocument detect(byte[] bytes) {
+		JsonParser.Parsed parsed = JsonParser.detect(bytes);
+		return new JsonDocument(parsed.doc(), parsed.detectedDialect(), bytes);
+	}
+
+	private static JsonDocument document(byte[] bytes, JsonDialect dialect) {
+		return new JsonDocument(JsonParser.parse(bytes, dialect), dialect, bytes);
 	}
 
 	/**
-	 * Parses a UTF-8 JSON, JSONC, or JSON5 document and automatically detects the minimal
-	 * {@link JsonDialect} required by its syntax. Plain RFC 8259 JSON resolves to
-	 * {@link JsonDialect#STRICT}; comments, trailing commas, single quotes, unquoted keys, and
-	 * extended numbers are enabled only when present in the input.
+	 * Creates an empty plain JSON object.
 	 *
-	 * @param bytes raw UTF-8 bytes
-	 * @return parsed {@link JsonDocument} with minimal detected dialect, or positioned parse error
+	 * @return document holding {@code {}}
 	 */
-	public static ParseResult<JsonDocument> parseAuto(byte[] bytes) {
-		Objects.requireNonNull(bytes, "bytes");
-		byte[] owned = bytes.clone();
-		return ParseResult.of(() -> {
-			JsonParser.Parsed parsed = JsonParser.parseAuto(owned);
-			return new JsonDocument(parsed.doc(), parsed.detectedDialect(), owned);
-		});
+	public static JsonDocument empty() {
+		return empty(JsonDialect.STRICT);
 	}
 
 	/**
-	 * Parses a JSON, JSONC, or JSON5 document from a Java {@link String} and automatically detects
-	 * the minimal {@link JsonDialect} required by its syntax.
+	 * Creates an empty JSON object.
 	 *
-	 * @param text source text
-	 * @return parsed {@link JsonDocument} with minimal detected dialect, or positioned parse error
+	 * @param dialect syntax later edits may use
+	 * @return document holding {@code {}}
 	 */
-	public static ParseResult<JsonDocument> parseAuto(String text) {
-		return ParseResult.ofText(text, JsonEdit::parseAuto);
+	public static JsonDocument empty(JsonDialect dialect) {
+		return document("{}".getBytes(StandardCharsets.UTF_8), Objects.requireNonNull(dialect, "dialect"));
 	}
 
 	/**
-	 * Canonical strict RFC 8259 JSON serialization (2-space indented, UTF-8, LF).
+	 * Writes a new plain JSON file, indented by two spaces.
 	 *
-	 * @param root root object to serialize
-	 * @return UTF-8 canonical JSON bytes
+	 * @param tree values to write
+	 * @return UTF-8 file content
 	 */
-	public static byte[] canonical(Value.Obj root) {
-		return JsonFormatter.writeCanonical(root, Comments.NONE, JsonDialect.STRICT);
+	public static byte[] write(Value.Obj tree) {
+		return write(tree, Comments.NONE);
 	}
 
 	/**
-	 * Canonical JSON serialization with optional comments. Comments are emitted only when non-empty
-	 * (switching output dialect to {@link JsonDialect#JSONC}); when {@code comments} is empty, strict
-	 * RFC 8259 JSON is emitted.
+	 * Writes a new JSON file with comments. Without any comments it is plain JSON.
 	 *
-	 * @param root root object to serialize
-	 * @param comments banner and per-path comment declarations
-	 * @return UTF-8 canonical bytes
+	 * @param tree values to write
+	 * @param comments banner and comments to write along
+	 * @return UTF-8 file content
 	 */
-	public static byte[] canonical(Value.Obj root, Comments comments) {
-		Objects.requireNonNull(comments, "comments");
-		boolean hasComments = (comments.banner() != null && !comments.banner().isEmpty()) || !comments.byPath().isEmpty();
-		return JsonFormatter.writeCanonical(root, comments, hasComments ? JsonDialect.JSONC : JsonDialect.STRICT);
+	public static byte[] write(Value.Obj tree, Comments comments) {
+		boolean plain = (comments.banner() == null || comments.banner().isEmpty()) && comments.byPath().isEmpty();
+		return write(tree, comments, plain ? JsonDialect.STRICT : JsonDialect.JSONC);
 	}
 
 	/**
-	 * Canonical JSON/JSONC/JSON5 serialization under an explicit {@link JsonDialect}.
+	 * Writes a new file in the given dialect.
 	 *
-	 * @param root root object to serialize
-	 * @param comments banner and per-path comment declarations (omitted when dialect forbids comments)
-	 * @param dialect target output dialect
-	 * @return UTF-8 canonical bytes
+	 * @param tree values to write
+	 * @param comments banner and comments to write along, left out if {@code dialect} has no comments
+	 * @param dialect syntax the file may use
+	 * @return UTF-8 file content
 	 */
-	public static byte[] canonical(Value.Obj root, Comments comments, JsonDialect dialect) {
-		return JsonFormatter.writeCanonical(root, comments, dialect);
-	}
-
-	/**
-	 * Canonical strict RFC 8259 JSON serialization as a {@link String}.
-	 *
-	 * @param root root object to serialize
-	 * @return canonical JSON text
-	 */
-	public static String canonicalString(Value.Obj root) {
-		return new String(canonical(root), StandardCharsets.UTF_8);
-	}
-
-	/**
-	 * Canonical JSON serialization with optional comments as a {@link String}.
-	 *
-	 * @param root root object to serialize
-	 * @param comments banner and per-path comment declarations
-	 * @return canonical JSON/JSONC text
-	 */
-	public static String canonicalString(Value.Obj root, Comments comments) {
-		return new String(canonical(root, comments), StandardCharsets.UTF_8);
-	}
-
-	/**
-	 * Canonical JSON/JSONC/JSON5 serialization under an explicit {@link JsonDialect} as a {@link String}.
-	 *
-	 * @param root root object to serialize
-	 * @param comments banner and per-path comment declarations
-	 * @param dialect target output dialect
-	 * @return canonical text
-	 */
-	public static String canonicalString(Value.Obj root, Comments comments, JsonDialect dialect) {
-		return new String(canonical(root, comments, dialect), StandardCharsets.UTF_8);
+	public static byte[] write(Value.Obj tree, Comments comments, JsonDialect dialect) {
+		return JsonFormatter.write(tree, comments, dialect);
 	}
 }

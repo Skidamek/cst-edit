@@ -21,7 +21,7 @@ tasks.register<JavaExec>("fuzz") {
 publishing {
     publications.named<MavenPublication>("mavenJava") {
         pom {
-            description.set("Zero-dependency Java 17 lossless INI, .properties, and key-value line file concrete syntax tree (CST) editor.")
+            description.set("Changes values in INI, Java properties, and other key=value files and keeps comments and formatting.")
         }
     }
 }

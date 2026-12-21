@@ -64,14 +64,14 @@ class EditPropertyTest {
 				[[servers]]
 				port = 8_0
 				""").document();
-		byte[] before = doc.text();
+		byte[] before = doc.bytes();
 		List<DocPath> paths = new ArrayList<>();
 		collectPaths(doc.tree(), DocPath.root(), paths, new ArrayList<>(), new ArrayList<>());
 		for (DocPath path : paths) doc.setSource(path, doc.source(path));
-		assertArrayEquals(before, doc.text());
+		assertArrayEquals(before, doc.bytes());
 
 		doc.setSource(DocPath.of("hex"), "0b1010_0000");
-		assertTrue(doc.textString().startsWith("hex = 0b1010_0000 # note\n"));
+		assertTrue(doc.text().startsWith("hex = 0b1010_0000 # note\n"));
 		for (String bad : List.of("", "1 2", "[1", "1 # x", "a = 1")) {
 			assertThrows(EditException.class, () -> doc.setSource(DocPath.of("rate"), bad), bad);
 		}
@@ -92,11 +92,11 @@ class EditPropertyTest {
 				DocPath target = allPaths.get(rng.nextInt(allPaths.size()));
 				Value val = randomScalarOrArray(rng);
 				doc.set(target, val);
-				byte[] once = doc.text();
+				byte[] once = doc.bytes();
 				doc.set(target, val);
-				assertArrayEquals(once, doc.text(), () -> "set not idempotent at " + target + " (s=" + s + ",t=" + t + ",step=" + step + ")");
+				assertArrayEquals(once, doc.bytes(), () -> "set not idempotent at " + target + " (s=" + s + ",t=" + t + ",step=" + step + ")");
 			}
-			case 1 -> { // arrayInsert (including [[array-of-tables]])
+			case 1 -> { // insert (including [[array-of-tables]])
 				if (arrayPaths.isEmpty()) return;
 				DocPath arrPath = arrayPaths.get(rng.nextInt(arrayPaths.size()));
 				Value.Arr arr = (Value.Arr) tree.get(arrPath);
@@ -105,15 +105,15 @@ class EditPropertyTest {
 				Value elem = isArrayOfTables(arr) && rng.nextBoolean()
 						? Value.obj().put("host", randomScalar(rng)).put("port", Value.integer(rng.nextInt(1000)))
 						: randomScalar(rng);
-				doc.arrayInsert(arrPath, idx, elem);
+				doc.insert(arrPath.appended(idx), elem);
 			}
-			case 2 -> { // arrayRemove (including [[array-of-tables]])
+			case 2 -> { // remove item (including [[array-of-tables]])
 				if (arrayPaths.isEmpty()) return;
 				DocPath arrPath = arrayPaths.get(rng.nextInt(arrayPaths.size()));
 				Value.Arr arr = (Value.Arr) tree.get(arrPath);
 				if (arr == null || arr.isEmpty()) return;
 				int idx = rng.nextInt(arr.size());
-				doc.arrayRemove(arrPath, idx);
+				doc.remove(arrPath.appended(idx));
 			}
 			case 3 -> { // ensure + idempotence
 				DocPath parent = tablePaths.get(rng.nextInt(tablePaths.size()));
@@ -122,9 +122,9 @@ class EditPropertyTest {
 				Value val = randomScalarOrArray(rng);
 				String comment = rng.nextBoolean() ? "doc for " + target.last() : null;
 				doc.ensure(target, val, comment);
-				byte[] once = doc.text();
+				byte[] once = doc.bytes();
 				doc.ensure(target, val, comment);
-				assertArrayEquals(once, doc.text(), () -> "ensure not idempotent at " + target);
+				assertArrayEquals(once, doc.bytes(), () -> "ensure not idempotent at " + target);
 			}
 			case 4 -> { // rename (same-parent and cross-parent) + idempotence
 				List<DocPath> memberPaths = allPaths.stream().filter(p -> p.last() instanceof DocPath.Segment.Key).toList();
@@ -134,18 +134,18 @@ class EditPropertyTest {
 				DocPath to = toParent.appended("r" + rng.nextInt(6));
 				if (to.startsWith(from) || from.startsWith(to) || from.equals(to)) return;
 				doc.rename(from, to);
-				byte[] once = doc.text();
+				byte[] once = doc.bytes();
 				doc.rename(from, to);
-				assertArrayEquals(once, doc.text(), () -> "rename not idempotent " + from + " -> " + to);
+				assertArrayEquals(once, doc.bytes(), () -> "rename not idempotent " + from + " -> " + to);
 			}
 			case 5 -> { // remove + idempotence
 				List<DocPath> memberPaths = allPaths.stream().filter(p -> p.last() instanceof DocPath.Segment.Key).toList();
 				if (memberPaths.isEmpty()) return;
 				DocPath target = memberPaths.get(rng.nextInt(memberPaths.size()));
 				doc.remove(target);
-				byte[] once = doc.text();
+				byte[] once = doc.bytes();
 				doc.remove(target);
-				assertArrayEquals(once, doc.text(), () -> "remove not idempotent at " + target);
+				assertArrayEquals(once, doc.bytes(), () -> "remove not idempotent at " + target);
 			}
 			case 6 -> { // setComment + idempotence (entries, sections, and [[array-of-tables]])
 				List<DocPath> memberPaths = allPaths.stream().filter(p -> p.last() instanceof DocPath.Segment.Key).toList();
@@ -157,34 +157,35 @@ class EditPropertyTest {
 						|| resolved instanceof CstNavigator.ArrayOfTablesTarget)) return;
 				String comment = rng.nextBoolean() ? "note " + rng.nextInt(10) : null;
 				doc.setComment(target, comment);
-				byte[] once = doc.text();
+				byte[] once = doc.bytes();
 				doc.setComment(target, comment);
-				assertArrayEquals(once, doc.text(), () -> "setComment not idempotent at " + target);
+				assertArrayEquals(once, doc.bytes(), () -> "setComment not idempotent at " + target);
 			}
-			case 7 -> { // reconcile SYNC + idempotence
+			case 7 -> { // set the whole document + idempotence
 				Value.Obj model = mutateTableCopy(doc.tree(), rng);
-				doc.reconcile(model, ReconcilePolicy.SYNC);
-				byte[] once = doc.text();
-				doc.reconcile(model, ReconcilePolicy.SYNC);
-				assertArrayEquals(once, doc.text(), "reconcile SYNC not idempotent");
+				doc.set(DocPath.root(), model);
+				assertEquals(model, doc.tree());
+				byte[] once = doc.bytes();
+				doc.set(DocPath.root(), model);
+				assertArrayEquals(once, doc.bytes(), "set not idempotent");
 			}
-			default -> { // reconcile INSERT_ONLY + idempotence
+			default -> { // merge + idempotence
 				Value.Obj model = mutateTableCopy(doc.tree(), rng);
-				doc.reconcile(model, ReconcilePolicy.INSERT_ONLY);
-				byte[] once = doc.text();
-				doc.reconcile(model, ReconcilePolicy.INSERT_ONLY);
-				assertArrayEquals(once, doc.text(), "reconcile INSERT_ONLY not idempotent");
+				doc.merge(model);
+				byte[] once = doc.bytes();
+				doc.merge(model);
+				assertArrayEquals(once, doc.bytes(), "merge not idempotent");
 			}
 		}
 	}
 
 	private static void assertInvariants(TomlDocument doc, int s, int t, int step) {
-		byte[] bytes = doc.text();
+		byte[] bytes = doc.bytes();
 		ParseResult<TomlDocument> reparsed = TomlEdit.parse(bytes);
 		assertTrue(reparsed.isOk(), () -> "INV-6 reparse failed (s=" + s + ",t=" + t + ",step=" + step + "): "
 				+ reparsed.error() + "\n--- DOC ---\n" + new String(bytes, StandardCharsets.UTF_8));
 		assertEquals(doc.tree(), reparsed.document().tree(), () -> "INV-6 tree mismatch (s=" + s + ",t=" + t + ",step=" + step + ")");
-		assertArrayEquals(bytes, reparsed.document().text(), () -> "INV-6 byte mismatch");
+		assertArrayEquals(bytes, reparsed.document().bytes(), () -> "INV-6 byte mismatch");
 	}
 
 	private static void collectPaths(Value.Obj table, DocPath base,
@@ -210,7 +211,9 @@ class EditPropertyTest {
 
 	private static Value.Obj mutateTableCopy(Value.Obj tbl, Random rng) {
 		Value.Obj copy = Value.obj();
+		if (rng.nextInt(4) == 0) copy.put("m" + rng.nextInt(4), randomScalarOrArray(rng));
 		for (var e : tbl.members().entrySet()) {
+			if (rng.nextInt(8) == 0 || copy.containsKey(e.getKey())) continue;
 			Value v = e.getValue();
 			if (v instanceof Value.Obj sub) {
 				copy.put(e.getKey(), mutateTableCopy(sub, rng));

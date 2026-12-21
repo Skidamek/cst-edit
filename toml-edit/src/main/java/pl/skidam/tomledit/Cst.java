@@ -218,11 +218,6 @@ final class Cst {
 
 	// ------------------------------------------------------------------ shared CST primitives
 
-	static Val parseInlineVal(Value value) {
-		String rendered = CanonicalWriter.formatInline(value);
-		return TomlParser.parseValue(rendered.getBytes(StandardCharsets.UTF_8));
-	}
-
 	static List<Tok> eqTrivia() {
 		return List.of(
 				new Tok(TokKind.WS, new byte[] {' '}),
@@ -368,9 +363,9 @@ final class Cst {
 		for (Tok tok : toks) sink.accept(tok);
 	}
 
-	// ------------------------------------------------------------------ semantic derivation
+	// ------------------------------------------------------------------ values
 
-	/** Derives the semantic {@link Value.Obj} directly from a validated CST without re-parsing. */
+	/** Reads the values of a validated tree. */
 	static Value.Obj toTable(Doc doc) {
 		Value.Obj root = Value.obj();
 		for (Item item : doc.rootItems) {

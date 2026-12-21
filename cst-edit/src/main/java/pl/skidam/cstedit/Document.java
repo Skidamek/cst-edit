@@ -4,182 +4,189 @@ import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
- * Format-neutral lossless concrete syntax tree (CST) document.
+ * A config file that can be changed without disturbing the parts you did not touch.
  *
- * <p>Every mutating operation is atomic: if an invalid argument, unsupported value type, or invalid
- * path throws {@link EditException}, the document's bytes and tree remain unchanged. Multiple
- * operations can be grouped into one atomic transaction with {@link #atomic(Consumer)}. Edited
- * output is parsed again before it is accepted, so it always reads back as the data that was written.
- * Implementations are not thread-safe.
+ * <p>Every edit either works completely or throws {@link EditException} and leaves the document as it
+ * was. The result of an edit is read back and compared before it is kept, so a document never ends up
+ * holding text that means something else. Use {@link #atomic(Consumer)} to make several edits count as
+ * one. Documents are not thread-safe.
  */
 public interface Document {
 
 	/**
-	 * Returns the current document bytes, exact.
+	 * Returns the document as text.
 	 *
-	 * @return UTF-8 document bytes
+	 * @return document text
 	 */
-	byte[] text();
+	String text();
 
 	/**
-	 * Returns the current document decoded as a UTF-8 {@link String}.
+	 * Returns the document as UTF-8 bytes, ready to be written to a file.
 	 *
-	 * @return exact document text
+	 * @return fresh copy of the document bytes
 	 */
-	String textString();
+	byte[] bytes();
+
+	// ------------------------------------------------------------------ reading
 
 	/**
-	 * Returns the semantic root object/table derived from the CST as a fresh copy.
+	 * Returns all values of the document. Changing the returned object does not change the document.
 	 *
-	 * @return semantic root {@link Value.Obj}
+	 * @return fresh copy of the values
+	 * @throws EditException if the document is a JSON file that holds a list or a single value; read it
+	 *                       with {@link #get(DocPath) get(DocPath.root())}
 	 */
 	Value.Obj tree();
 
 	/**
-	 * Returns a typed {@link ValueReader} over a fresh semantic snapshot of this document.
+	 * Returns a typed {@link ValueReader} over the current values.
 	 *
-	 * @return root {@link ValueReader}
+	 * @return reader starting at the root
 	 */
 	default ValueReader reader() {
 		return ValueReader.of(tree());
 	}
 
 	/**
-	 * Returns {@code true} if {@code path} resolves to an existing node in this document.
+	 * Returns the value at {@code path}.
 	 *
-	 * @param path target path
+	 * @param path path to read
+	 * @return fresh copy of the value, or {@code null} when there is none
+	 */
+	Value get(DocPath path);
+
+	/**
+	 * Returns whether there is a value at {@code path}.
+	 *
+	 * @param path path to look up
 	 * @return {@code true} when present
 	 */
 	boolean has(DocPath path);
 
 	/**
-	 * Executes multiple edits against this document as a single atomic transaction. If {@code edits}
-	 * throws any {@link RuntimeException} or {@link Error}, all changes made within the block are
-	 * rolled back so the document stays byte-for-byte unchanged.
+	 * Returns the value at {@code path} exactly as the file spells it. A TOML table spread over
+	 * {@code [section]} headers is returned in its inline form.
 	 *
-	 * @param edits batch of document mutations
-	 */
-	void atomic(Consumer<Document> edits);
-
-	/**
-	 * Replaces the value at {@code path}, preserving surrounding formatting and comments.
-	 *
-	 * @param path existing target path (non-root)
-	 * @param value replacement value
-	 */
-	void set(DocPath path, Value value);
-
-	/**
-	 * Returns the source text of the value at {@code path}, spelled exactly as the document has it.
-	 * A table spread over TOML section headers is returned in its inline form.
-	 *
-	 * @param path existing target path (non-root)
-	 * @return source text of the value
+	 * @param path existing path, not the root
+	 * @return text of the value
 	 */
 	String source(DocPath path);
 
 	/**
-	 * Replaces the value at {@code path} with one value given as source text, keeping its spelling.
-	 * JSON text using syntax this document's dialect lacks is respelled in that dialect.
+	 * Returns the comment lines directly above {@code path}, without their comment markers.
 	 *
-	 * @param path existing target path (non-root)
-	 * @param source source text of exactly one value, as returned by {@link #source(DocPath)}
+	 * @param path path to look up
+	 * @return comment text, or empty when there is none
+	 */
+	Optional<String> comment(DocPath path);
+
+	// ------------------------------------------------------------------ editing
+
+	/**
+	 * Makes {@code path} hold {@code value}. A missing key is added together with the objects or
+	 * sections it needs. A list, object, or section is changed only where it differs, so whatever stays
+	 * keeps its comments and layout. A replaced string keeps its kind of quotes.
+	 *
+	 * @param path path of the value; list items must exist
+	 * @param value wanted value
+	 */
+	void set(DocPath path, Value value);
+
+	/**
+	 * Works like {@link #set(DocPath, Value)}, but takes the value as text and keeps its spelling, such
+	 * as {@code 0xFF} or {@code 1_000}. JSON text that uses syntax this document does not allow is
+	 * spelled in a way it does allow.
+	 *
+	 * @param path path of the value; list items must exist
+	 * @param source text of exactly one value, as returned by {@link #source(DocPath)}
 	 */
 	void setSource(DocPath path, String source);
 
 	/**
-	 * Inserts {@code value} into the array at {@code path} before {@code index}
-	 * ({@code index == size} appends).
+	 * Adds {@code value} at {@code path} if nothing is there yet.
 	 *
-	 * @param path path to an existing array
-	 * @param index insertion index in {@code [0, size]}
-	 * @param value element to insert
+	 * @param path path of the value
+	 * @param value value to add when missing
 	 */
-	void arrayInsert(DocPath path, int index, Value value);
+	default void ensure(DocPath path, Value value) {
+		ensure(path, value, null);
+	}
 
 	/**
-	 * Removes the element at {@code index} from the array at {@code path}.
+	 * Adds {@code value} with a comment above it if there is nothing at {@code path} yet.
 	 *
-	 * @param path path to an existing array
-	 * @param index element index in {@code [0, size)}
+	 * @param path path of the value
+	 * @param value value to add when missing
+	 * @param comment comment for the added value, or {@code null} for none
 	 */
-	void arrayRemove(DocPath path, int index);
+	void ensure(DocPath path, Value value, String comment);
 
 	/**
-	 * Reads the contiguous attached comment block above {@code path}, if any.
+	 * Updates and adds every value in {@code tree}. Keys that {@code tree} does not mention stay as
+	 * they are.
 	 *
-	 * @param path target path
-	 * @return optional comment text
+	 * @param tree values to update or add
 	 */
-	Optional<String> attachedComment(DocPath path);
+	default void merge(Value.Obj tree) {
+		merge(DocPath.root(), tree, Comments.NONE);
+	}
 
 	/**
-	 * Sets or removes ({@code comment == null}) the attached comment block above {@code path}.
+	 * Updates and adds every value in {@code members} below {@code path}, like {@link #merge(Value.Obj)}.
 	 *
-	 * @param path existing target path
-	 * @param comment new comment text, or {@code null} to remove
+	 * @param path path of the object or section, created when missing
+	 * @param members values to update or add
+	 * @param comments comments for values that get added, by full path; existing values keep theirs
 	 */
-	void setComment(DocPath path, String comment);
+	void merge(DocPath path, Value.Obj members, Comments comments);
 
 	/**
-	 * Inserts a new member into {@code parentPath} with an optional attached comment.
+	 * Removes the key or list item at {@code path} together with the comment above it.
 	 *
-	 * @param parentPath path to an existing object/table (or {@link DocPath#root()})
-	 * @param key member key name
-	 * @param value member value
-	 * @param comment optional attached comment text, or {@code null}
+	 * @param path path to remove, not the root
+	 * @return whether there was something to remove
 	 */
-	void insertMember(DocPath parentPath, String key, Value value, String comment);
+	boolean remove(DocPath path);
 
 	/**
-	 * Removes an existing member at {@code path}.
+	 * Moves the key {@code from} to {@code to}, keeping its comment and spelling. If {@code to} already
+	 * exists it wins, and {@code from} is removed. Nothing happens when {@code from} is missing.
 	 *
-	 * @param path existing member path
-	 */
-	void removeMember(DocPath path);
-
-	/**
-	 * Aligns existing document members with {@code model}. Unknown keys stay untouched; absent keys
-	 * are not added.
-	 *
-	 * @param model target semantic root object
-	 * @param policy array reconciliation strategy
-	 */
-	void reconcile(Value.Obj model, ReconcilePolicy policy);
-
-	/**
-	 * Materializes {@code path} with {@code defaultValue} and optional {@code comment} if absent;
-	 * no-op if present.
-	 *
-	 * @param path target member path
-	 * @param defaultValue value to insert when absent
-	 * @param comment optional attached comment text, or {@code null}
-	 */
-	void ensure(DocPath path, Value defaultValue, String comment);
-
-	/**
-	 * Additively materializes {@code additions} under {@code prefix}, attaching any comments from
-	 * {@code comments} onto newly created nodes without overwriting existing entries.
-	 *
-	 * @param prefix target object prefix (use {@link DocPath#root()} for root)
-	 * @param additions members to add if absent
-	 * @param comments comment declarations for newly materialized nodes
-	 */
-	void materialize(DocPath prefix, Value.Obj additions, Comments comments);
-
-	/**
-	 * Moves or renames a member or subtree from {@code from} to {@code to}, preserving layout and
-	 * comments.
-	 *
-	 * @param from source member path (no-op if absent)
-	 * @param to destination member path (if already present, drops {@code from} and keeps {@code to})
+	 * @param from current path of the key
+	 * @param to new path of the key; missing parents are created
 	 */
 	void rename(DocPath from, DocPath to);
 
 	/**
-	 * Idempotent removal of a member at {@code path}; no-op if absent.
+	 * Inserts a list item. The path ends with the position of the new item, so
+	 * {@code insert(DocPath.of("packs", 0), value)} makes {@code value} the first item of
+	 * {@code packs}. A missing list is created when the position is 0.
 	 *
-	 * @param path target member path
+	 * @param path path of the list followed by a position from 0 to the size of the list
+	 * @param value new item
 	 */
-	void remove(DocPath path);
+	void insert(DocPath path, Value value);
+
+	/**
+	 * Adds an item to the end of a list, creating the list when it is missing.
+	 *
+	 * @param path path of the list
+	 * @param value new item
+	 */
+	void append(DocPath path, Value value);
+
+	/**
+	 * Replaces the comment lines directly above {@code path}.
+	 *
+	 * @param path existing path
+	 * @param comment new comment text, or {@code null} to remove the comment
+	 */
+	void setComment(DocPath path, String comment);
+
+	/**
+	 * Runs several edits as one. If anything is thrown, all of them are undone.
+	 *
+	 * @param edits edits to run on this document
+	 */
+	void atomic(Consumer<Document> edits);
 }

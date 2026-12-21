@@ -32,7 +32,7 @@ final class ValueReaderAndSchemaTest {
 	}
 
 	private static String text(Document doc) {
-		return new String(doc.text(), StandardCharsets.UTF_8);
+		return doc.text();
 	}
 
 	@Test
@@ -155,7 +155,7 @@ final class ValueReaderAndSchemaTest {
 				.build();
 
 		// 1. Fresh canonical output contains banner, section comment, and field comments
-		String fresh = new String(schema.canonical(TomlEdit::canonical), StandardCharsets.UTF_8);
+		String fresh = new String(schema.write(TomlEdit::write), StandardCharsets.UTF_8);
 		assertTrue(fresh.startsWith("# AutoModpack server configuration\n"));
 		assertTrue(fresh.contains("# Network settings\n[network]\n"));
 		assertTrue(fresh.contains("# port to bind; -1 uses default\nbind-port = -1\n"));
@@ -177,8 +177,8 @@ final class ValueReaderAndSchemaTest {
 		Value.Obj model = doc.tree();
 		model.put("modpack-host", Value.bool(false));
 
-		schema.apply(doc, model, ReconcilePolicy.SYNC);
-		String updated = new String(doc.text(), StandardCharsets.UTF_8);
+		schema.apply(doc, model);
+		String updated = doc.text();
 
 		assertTrue(updated.contains("# user header\nmodpack-host = false\n"));
 		assertTrue(updated.contains("bind-port = 25566 # user port\n"));
@@ -200,10 +200,10 @@ final class ValueReaderAndSchemaTest {
 		DocPath mainPath = DocPath.of("modpack", "General", "main");
 		groupSchema.ensureDefaults(doc, mainPath);
 
-		String updated = new String(doc.text(), StandardCharsets.UTF_8);
+		String updated = doc.text();
 		assertTrue(updated.contains("selection = \"REQUIRED\""));
 		assertTrue(updated.contains("# extra paths from server root\nfrom-server = "));
-		assertEquals("extra paths from server root", doc.attachedComment(mainPath.appended("from-server")).orElseThrow());
+		assertEquals("extra paths from server root", doc.comment(mainPath.appended("from-server")).orElseThrow());
 		assertEquals(
 				List.of("mods/*.jar"),
 				ValueReader.of(doc.tree()).table("modpack").orElseThrow()
@@ -234,15 +234,15 @@ final class ValueReaderAndSchemaTest {
 
 		String src = "keep = 1\nscalar = 42\n";
 		Document doc = TomlEdit.parse(src.getBytes(StandardCharsets.UTF_8)).document();
-		byte[] before = doc.text();
+		byte[] before = doc.bytes();
 
 		assertThrows(EditException.class, () -> schema.ensureDefaults(doc));
-		assertArrayEquals(before, doc.text());
+		assertArrayEquals(before, doc.bytes());
 
 		Value.Obj model = doc.tree();
 		model.put("keep", Value.integer(2));
-		assertThrows(EditException.class, () -> schema.apply(doc, model, ReconcilePolicy.SYNC));
-		assertArrayEquals(before, doc.text());
+		assertThrows(EditException.class, () -> schema.apply(doc, model));
+		assertArrayEquals(before, doc.bytes());
 	}
 
 	@Test
@@ -316,31 +316,25 @@ final class ValueReaderAndSchemaTest {
 						.put("main", Value.obj().put("description", Value.str("Core pack")).put("selection", Value.str("REQUIRED")))
 						.put("shaders", Value.obj().put("selection", Value.str("RECOMMENDED"))));
 
-		schema.apply(doc, model, ReconcilePolicy.INSERT_ONLY);
-		String afterInsertOnly = new String(doc.text(), StandardCharsets.UTF_8);
-		assertTrue(afterInsertOnly.contains("[groups.shaders]\r\n# player selection policy\r\nselection = \"RECOMMENDED\""), afterInsertOnly);
-		assertTrue(afterInsertOnly.contains("description = \"Core pack\""), afterInsertOnly);
-		assertTrue(afterInsertOnly.contains("custom-note = \"stay\""), afterInsertOnly);
-		assertTrue(afterInsertOnly.contains("[groups.legacy]"), afterInsertOnly);
-
-		schema.apply(doc, model, ReconcilePolicy.SYNC);
-		String afterSync = new String(doc.text(), StandardCharsets.UTF_8);
+		schema.apply(doc, model);
+		String afterSync = doc.text();
 		assertTrue(afterSync.contains("# header\r\n"), afterSync);
 		assertTrue(afterSync.contains("selection = \"REQUIRED\" # keep\r\n"), afterSync);
-		assertTrue(afterSync.contains("[groups.shaders]"), afterSync);
+		assertTrue(afterSync.contains("[groups.shaders]\r\n# player selection policy\r\nselection = \"RECOMMENDED\""), afterSync);
+		assertTrue(afterSync.contains("description = \"Core pack\""), afterSync);
 		assertFalse(afterSync.contains("[groups.legacy]"), afterSync);
 		assertTrue(afterSync.contains("custom-note = \"stay\""), afterSync);
 
 		// Canonical generation attaches entrySchema comments to declared keys without bloating absent ones.
-		String canonical = new String(schema.canonical(model, TomlEdit::canonical), StandardCharsets.UTF_8);
+		String canonical = new String(schema.write(model, TomlEdit::write), StandardCharsets.UTF_8);
 		assertTrue(canonical.contains("# player selection policy\nselection = \"REQUIRED\""), canonical);
 		assertTrue(canonical.contains("# player selection policy\nselection = \"RECOMMENDED\""), canonical);
 
 		// Atomicity rollback if a dynamic table target conflicts with a scalar.
-		byte[] beforeFail = doc.text();
+		byte[] beforeFail = doc.bytes();
 		Value.Obj badModel = Value.obj().put("enabled", Value.bool(false)).put("groups", Value.str("broken"));
-		assertThrows(EditException.class, () -> schema.apply(doc, badModel, ReconcilePolicy.SYNC));
-		assertArrayEquals(beforeFail, doc.text());
+		assertThrows(EditException.class, () -> schema.apply(doc, badModel));
+		assertArrayEquals(beforeFail, doc.bytes());
 	}
 
 	@Test
@@ -357,7 +351,7 @@ final class ValueReaderAndSchemaTest {
 				.put("main", Value.obj())
 				.put("new", Value.obj().put("selection", Value.str("REQUIRED"))));
 
-		schema.apply(doc, model, ReconcilePolicy.INSERT_ONLY);
+		schema.apply(doc, model);
 		String out = text(doc);
 		assertTrue(out.contains("[groups.main]\n# player selection policy\nselection = \"OPTIONAL\""), out);
 		assertTrue(out.contains("# max players\nmax = 10"), out);
@@ -365,7 +359,7 @@ final class ValueReaderAndSchemaTest {
 		assertTrue(out.contains("# player selection policy\nselection = \"REQUIRED\""), out);
 		assertTrue(out.contains("# max players\nmax = 10"), out);
 
-		String canonical = new String(schema.canonical(model, TomlEdit::canonical), StandardCharsets.UTF_8);
+		String canonical = new String(schema.write(model, TomlEdit::write), StandardCharsets.UTF_8);
 		assertTrue(canonical.contains("# group entry\n[groups.main]"), canonical);
 		assertTrue(canonical.contains("# group entry\n[groups.new]"), canonical);
 		assertTrue(canonical.contains("# player selection policy\nselection = \"REQUIRED\""), canonical);
@@ -378,30 +372,11 @@ final class ValueReaderAndSchemaTest {
 
 		String src = "[groups.legacy]\nselection = \"X\"\nextra = 1\n";
 		Document doc = doc(src);
-		schema.apply(doc, Value.obj(), ReconcilePolicy.SYNC);
+		schema.apply(doc, Value.obj());
 		assertEquals(src, text(doc));
 
-		schema.apply(doc, Value.obj().put("groups", Value.obj()), ReconcilePolicy.SYNC);
+		schema.apply(doc, Value.obj().put("groups", Value.obj()));
 		assertFalse(text(doc).contains("groups.legacy"), text(doc));
-	}
-
-	@Test
-	void insertOnlyPreservesUserEntriesAndDocumentsTheirMissingDefaults() {
-		DocSchema entry = DocSchema.builder()
-				.comment(DocPath.root(), "group entry")
-				.field(DocPath.of("selection"), Value.str("OPTIONAL"), "player selection policy")
-				.build();
-		DocSchema schema = DocSchema.builder().dynamicTable(DocPath.of("groups"), entry).build();
-
-		Document doc = doc("[groups.user]\ncustom = 1\n");
-		schema.apply(doc, Value.obj().put("groups", Value.obj()), ReconcilePolicy.INSERT_ONLY);
-		String out = text(doc);
-		assertTrue(out.contains("custom = 1"), out);
-		assertTrue(out.contains("# player selection policy\nselection = \"OPTIONAL\""), out);
-		assertFalse(out.contains("# group entry"), out);
-
-		schema.apply(doc, Value.obj().put("groups", Value.obj()), ReconcilePolicy.SYNC);
-		assertFalse(text(doc).contains("groups.user"), text(doc));
 	}
 
 	@Test
@@ -415,14 +390,14 @@ final class ValueReaderAndSchemaTest {
 		Document doc = doc("");
 		Value.Obj model = Value.obj().put("groups", Value.obj().put("g", Value.obj()
 				.put("mods", Value.obj().put("m", Value.obj().put("enabled", Value.bool(false))))));
-		schema.apply(doc, model, ReconcilePolicy.SYNC);
+		schema.apply(doc, model);
 		String out = text(doc);
 		assertTrue(out.contains("[groups.g.mods.m]"), out);
 		assertTrue(out.contains("# enabled doc\nenabled = false"), out);
 
 		Value.Obj pruned = Value.obj().put("groups", Value.obj().put("g", Value.obj()
 				.put("mods", Value.obj())));
-		schema.apply(doc, pruned, ReconcilePolicy.SYNC);
+		schema.apply(doc, pruned);
 		assertFalse(text(doc).contains("mods.m"), text(doc));
 	}
 
@@ -437,7 +412,7 @@ final class ValueReaderAndSchemaTest {
 				.put("valid", Value.obj().put("selection", Value.str("REQUIRED")))
 				.put("bad", Value.integer(1)));
 
-		String canonical = new String(schema.canonical(model, TomlEdit::canonical), StandardCharsets.UTF_8);
+		String canonical = new String(schema.write(model, TomlEdit::write), StandardCharsets.UTF_8);
 		assertTrue(canonical.contains("bad = 1"), canonical);
 		assertTrue(canonical.contains("# group entry\n[groups.valid]"), canonical);
 	}
@@ -467,7 +442,7 @@ final class ValueReaderAndSchemaTest {
 				.field(DocPath.of("x"), Value.integer(1), "x doc")
 				.build();
 		Document doc = doc("");
-		schema.apply(doc, Value.obj().put("x", Value.integer(7)), ReconcilePolicy.SYNC);
+		schema.apply(doc, Value.obj().put("x", Value.integer(7)));
 		assertTrue(text(doc).contains("# x doc\nx = 7"), text(doc));
 	}
 
@@ -482,7 +457,7 @@ final class ValueReaderAndSchemaTest {
 		Value.Obj model = Value.obj().put("groups", Value.obj().put("a", Value.obj()
 				.put("meta", Value.obj().put("deep", Value.obj().put("x", Value.integer(1))))));
 
-		schema.apply(doc, model, ReconcilePolicy.SYNC);
+		schema.apply(doc, model);
 		String out = text(doc);
 		assertTrue(out.contains("# meta header\n[groups.a.meta]"), out);
 		assertTrue(out.contains("[groups.a.meta.deep]\n# x doc\nx = 1"), out);
@@ -496,7 +471,7 @@ final class ValueReaderAndSchemaTest {
 				.put("x", Value.obj().put("v", Value.integer(1)))
 				.put("y", Value.obj().put("v", Value.integer(2)))));
 
-		schema.apply(doc, model, ReconcilePolicy.INSERT_ONLY);
+		schema.apply(doc, model);
 		String out = text(doc);
 		assertTrue(out.contains("[a]\nkeep = 1"), out);
 		assertTrue(out.contains("[a.b.x]\nv = 1"), out);
@@ -504,7 +479,7 @@ final class ValueReaderAndSchemaTest {
 
 		Value.Obj pruned = Value.obj().put("a", Value.obj().put("b", Value.obj()
 				.put("x", Value.obj().put("v", Value.integer(1)))));
-		schema.apply(doc, pruned, ReconcilePolicy.SYNC);
+		schema.apply(doc, pruned);
 		out = text(doc);
 		assertTrue(out.contains("[a.b.x]"), out);
 		assertFalse(out.contains("[a.b.y]"), out);
@@ -545,7 +520,7 @@ final class ValueReaderAndSchemaTest {
 		assertEquals(DocPath.of("x"), validation.path());
 
 		CstException edit = assertThrows(CstException.class,
-				() -> doc("").set(DocPath.of("missing"), Value.integer(1)));
+				() -> doc("").setComment(DocPath.of("missing"), "x"));
 		assertEquals(DocPath.of("missing"), edit.path());
 	}
 
@@ -601,7 +576,7 @@ final class ValueReaderAndSchemaTest {
 			cur.put("n", next);
 			cur = next;
 		}
-		assertDoesNotThrow(() -> DocSchema.builder().field(DocPath.of("a", "b"), depth254).build().canonical(TomlEdit::canonical));
+		assertDoesNotThrow(() -> DocSchema.builder().field(DocPath.of("a", "b"), depth254).build().write(TomlEdit::write));
 		assertThrows(IllegalArgumentException.class,
 				() -> DocSchema.builder().field(DocPath.of("a", "b", "c"), depth254));
 	}
@@ -610,13 +585,13 @@ final class ValueReaderAndSchemaTest {
 	void applyRejectsCyclicModelWithoutTouchingDocument() {
 		DocSchema schema = DocSchema.builder().field(DocPath.of("x"), Value.integer(1)).build();
 		Document doc = doc("x = 1\n");
-		byte[] before = doc.text();
+		byte[] before = doc.bytes();
 		Value.Obj cyclic = Value.obj();
 		cyclic.put("self", cyclic);
 
-		CstException err = assertThrows(EditException.class, () -> schema.apply(doc, cyclic, ReconcilePolicy.SYNC));
+		CstException err = assertThrows(EditException.class, () -> schema.apply(doc, cyclic));
 		assertNotNull(err.getMessage());
-		assertArrayEquals(before, doc.text());
+		assertArrayEquals(before, doc.bytes());
 	}
 
 	@Test
@@ -627,7 +602,7 @@ final class ValueReaderAndSchemaTest {
 				.put("x", Value.integer(2))
 				.put("model-only", Value.integer(3)));
 
-		schema.apply(doc, model, ReconcilePolicy.SYNC);
+		schema.apply(doc, model);
 		String out = text(doc);
 		assertTrue(out.contains("x = 2"), out);
 		assertFalse(out.contains("model-only"), out);
@@ -643,10 +618,10 @@ final class ValueReaderAndSchemaTest {
 		String src = "[network]\n# custom\nport = 2\n";
 		Document doc = doc(src);
 
-		schema.apply(doc, doc.tree(), ReconcilePolicy.SYNC);
+		schema.apply(doc, doc.tree());
 		assertEquals(src, text(doc));
 
-		String canonical = new String(schema.canonical(TomlEdit::canonical), StandardCharsets.UTF_8);
+		String canonical = new String(schema.write(TomlEdit::write), StandardCharsets.UTF_8);
 		assertTrue(canonical.startsWith("# Banner\n"), canonical);
 		assertTrue(canonical.contains("# Network settings\n[network]\n"), canonical);
 		assertTrue(canonical.contains("# port doc\nport = 1"), canonical);
@@ -664,7 +639,7 @@ final class ValueReaderAndSchemaTest {
 		assertEquals("# outer section doc\n[outer]\n# inner doc\ninner = 1\n", text(emptyEnsure));
 
 		Document emptyApply = doc("");
-		schema.apply(emptyApply, Value.obj(), ReconcilePolicy.SYNC);
+		schema.apply(emptyApply, Value.obj());
 		assertEquals("# outer section doc\n[outer]\n# inner doc\ninner = 1\n", text(emptyApply));
 
 		// Intermediate section comment in a deeper hierarchy is also materialized when absent.
@@ -680,7 +655,7 @@ final class ValueReaderAndSchemaTest {
 
 		// When [a] already exists, only the newly created [a.b] gets its section comment.
 		Document partial = doc("[a]\nkeep = true\n");
-		deep.apply(partial, partial.tree(), ReconcilePolicy.SYNC);
+		deep.apply(partial, partial.tree());
 		String partialOut = text(partial);
 		assertFalse(partialOut.contains("# a doc"), partialOut);
 		assertTrue(partialOut.contains("# b doc\n[a.b]\n# c doc\nc = 1\n"), partialOut);
@@ -707,13 +682,13 @@ final class ValueReaderAndSchemaTest {
 				.field(DocPath.of("port"), Value.integer(25565), "first")
 				.comment(DocPath.of("port"), "second")
 				.build();
-		assertEquals("# second\nport = 25565\n", new String(afterField.canonical(TomlEdit::canonical), StandardCharsets.UTF_8));
+		assertEquals("# second\nport = 25565\n", new String(afterField.write(TomlEdit::write), StandardCharsets.UTF_8));
 
 		DocSchema beforeField = DocSchema.builder()
 				.comment(DocPath.of("port"), "kept")
 				.field(DocPath.of("port"), Value.integer(25565))
 				.build();
-		assertEquals("# kept\nport = 25565\n", new String(beforeField.canonical(TomlEdit::canonical), StandardCharsets.UTF_8));
+		assertEquals("# kept\nport = 25565\n", new String(beforeField.write(TomlEdit::write), StandardCharsets.UTF_8));
 	}
 
 	@Test
@@ -733,7 +708,7 @@ final class ValueReaderAndSchemaTest {
 		Value.Obj model = Value.obj().put("groups", Value.obj().put("a", Value.obj()
 				.put("meta", Value.obj().put("deep", Value.obj().put("x", Value.integer(99))))));
 
-		schema.apply(doc, model, ReconcilePolicy.SYNC);
+		schema.apply(doc, model);
 		String out = text(doc);
 		assertTrue(out.contains("# groups header\n[groups]"), out);
 		assertTrue(out.contains("# group header\n[groups.a]"), out);
@@ -741,9 +716,9 @@ final class ValueReaderAndSchemaTest {
 		assertTrue(out.contains("[groups.a.meta.deep]\n# x doc\nx = 99\n# y doc\ny = 2\n"), out);
 
 		// Idempotence: second apply changes zero bytes.
-		byte[] once = doc.text();
-		schema.apply(doc, model, ReconcilePolicy.SYNC);
-		assertArrayEquals(once, doc.text());
+		byte[] once = doc.bytes();
+		schema.apply(doc, model);
+		assertArrayEquals(once, doc.bytes());
 	}
 
 	@Test
@@ -796,14 +771,12 @@ final class ValueReaderAndSchemaTest {
 				.put("groups", Value.obj()
 						.put("main", Value.obj().put("enabled", Value.bool(false))));
 
-		schema.apply(doc, model, ReconcilePolicy.SYNC);
-		String out = doc.textString();
+		schema.apply(doc, model);
+		String out = doc.text();
 		assertTrue(out.contains("# outer doc\n[outer]\n# x doc\nx = 7\n"), out);
 		assertFalse(out.contains("model-only"), out);
 		assertTrue(out.contains("# groups doc\n[groups]\n"), out);
 		assertTrue(out.contains("# entry header\n[groups.main]\n# enabled doc\nenabled = false\n"), out);
-		assertEquals(new String(schema.canonical(TomlEdit::canonical), StandardCharsets.UTF_8), schema.canonicalString(TomlEdit::canonical));
-		assertEquals(new String(schema.canonical(model, TomlEdit::canonical), StandardCharsets.UTF_8), schema.canonicalString(model, TomlEdit::canonical));
 	}
 
 	@Test
@@ -854,16 +827,16 @@ final class ValueReaderAndSchemaTest {
 
 		assertEquals(expected, schema.defaultTree());
 
-		String canonical = schema.canonicalString(TomlEdit::canonical);
+		String canonical = new String(schema.write(TomlEdit::write), StandardCharsets.UTF_8);
 		assertEquals(expected, TomlEdit.parse(canonical).document().tree());
 		assertTrue(canonical.contains("# refined a\na = 2\n"), canonical);
 		assertTrue(canonical.contains("# refined x\nx = 9\n"), canonical);
 
-		Document emptyEnsure = TomlDocument.empty();
+		Document emptyEnsure = TomlEdit.empty();
 		schema.ensureDefaults(emptyEnsure);
 		assertEquals(expected, emptyEnsure.tree());
-		assertEquals("refined a", emptyEnsure.attachedComment(DocPath.of("t", "a")).orElseThrow());
-		assertEquals("refined x", emptyEnsure.attachedComment(DocPath.of("t", "sub", "x")).orElseThrow());
+		assertEquals("refined a", emptyEnsure.comment(DocPath.of("t", "a")).orElseThrow());
+		assertEquals("refined x", emptyEnsure.comment(DocPath.of("t", "sub", "x")).orElseThrow());
 	}
 
 	@Test
@@ -877,9 +850,9 @@ final class ValueReaderAndSchemaTest {
 
 		Document doc = doc("t = 42\n");
 		Value.Obj model = Value.obj().put("t", Value.obj().put("a", Value.integer(99)));
-		schema.apply(doc, model, ReconcilePolicy.SYNC);
+		schema.apply(doc, model);
 
-		String out = doc.textString();
+		String out = doc.text();
 		assertTrue(out.contains("# t doc\n[t]\n"), out);
 		assertTrue(out.contains("# a doc\na = 99\n"), out);
 		assertTrue(out.contains("# b doc\nb = 3\n"), out);
@@ -894,9 +867,9 @@ final class ValueReaderAndSchemaTest {
 
 		Document doc = doc("outer = 42\n");
 		Value.Obj model = Value.obj().put("outer", Value.obj().put("other", Value.integer(1)));
-		schema.apply(doc, model, ReconcilePolicy.SYNC);
+		schema.apply(doc, model);
 		assertEquals(model, doc.tree());
-		assertEquals("outer = { other = 1 }\n", doc.textString());
+		assertEquals("outer = { other = 1 }\n", doc.text());
 	}
 
 	@Test
@@ -911,15 +884,15 @@ final class ValueReaderAndSchemaTest {
 		Value.Obj model = Value.obj().put("groups", Value.obj()
 				.put("a", Value.obj().put("meta", Value.obj().put("y", Value.integer(9)))));
 
-		schema.apply(doc, model, ReconcilePolicy.SYNC);
-		String out = doc.textString();
+		schema.apply(doc, model);
+		String out = doc.text();
 		assertTrue(out.contains("# meta doc\n[groups.a.meta]\n"), out);
 		assertTrue(out.contains("y = 9\n"), out);
 		assertTrue(out.contains("# x doc\nx = 1\n"), out);
 
-		byte[] once = doc.text();
-		schema.apply(doc, model, ReconcilePolicy.SYNC);
-		assertArrayEquals(once, doc.text());
+		byte[] once = doc.bytes();
+		schema.apply(doc, model);
+		assertArrayEquals(once, doc.bytes());
 	}
 
 	@Test

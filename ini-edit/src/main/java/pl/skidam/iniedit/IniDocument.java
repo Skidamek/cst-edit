@@ -1,11 +1,11 @@
 package pl.skidam.iniedit;
 
 import pl.skidam.cstedit.Comments;
-import pl.skidam.cstedit.CstDocument;
 import pl.skidam.cstedit.DocPath;
 import pl.skidam.cstedit.EditException;
 import pl.skidam.cstedit.Value;
-import pl.skidam.cstedit.ValueTrees;
+import pl.skidam.cstedit.internal.CstDocument;
+import pl.skidam.cstedit.internal.ValueTrees;
 import pl.skidam.iniedit.IniCst.Doc;
 import pl.skidam.iniedit.IniCst.Kind;
 import pl.skidam.iniedit.IniCst.Line;
@@ -17,31 +17,15 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Parsed INI, {@code .properties}, or key-value line document.
+ * An INI, Java properties, or other {@code key=value} document. Create one with {@link IniEdit}.
  *
- * <p>Entries above the first {@code [section]} are root members, and every section is an object of
- * its entries. Values are plain text without surrounding spaces, so they always read as
- * {@link Value.Str}; writing a number or boolean stores its text. Arrays and nested sections do not
- * exist in this format and are rejected. Not thread-safe.
+ * <p>Entries above the first {@code [section]} belong to the root, and every section is an object of its
+ * entries. Every value reads as text; writing a number or boolean stores its text. These files have no
+ * lists and no sections inside sections, so writing one fails.
  */
 public final class IniDocument extends CstDocument<Doc> {
 	IniDocument(Doc cst, byte[] text) {
 		super(cst, text);
-	}
-
-	/**
-	 * Creates a new empty document.
-	 *
-	 * @param separator {@code '='} or {@code ':'}
-	 * @return empty {@link IniDocument}
-	 */
-	public static IniDocument empty(char separator) {
-		checkSeparator(separator);
-		return new IniDocument(new Doc(separator), new byte[0]);
-	}
-
-	static void checkSeparator(char separator) {
-		if (separator != '=' && separator != ':') throw new IllegalArgumentException("separator must be '=' or ':'");
 	}
 
 	/**
@@ -66,7 +50,7 @@ public final class IniDocument extends CstDocument<Doc> {
 	}
 
 	@Override
-	public Optional<String> attachedComment(DocPath path) {
+	public Optional<String> comment(DocPath path) {
 		int index = find(Objects.requireNonNull(path, "path"));
 		if (index < 0) return Optional.empty();
 		List<String> lines = new ArrayList<>();
@@ -117,19 +101,10 @@ public final class IniDocument extends CstDocument<Doc> {
 	@Override
 	protected void setAt(DocPath path, Value value) {
 		Line line = require(path);
-		if (line.kind == Kind.ENTRY && !(value instanceof Value.Obj)) {
-			line.value = textOf(value);
-			return;
-		}
-		if (line.kind != Kind.HEADER || !(value instanceof Value.Obj model)) {
+		if (line.kind != Kind.ENTRY || value instanceof Value.Obj) {
 			throw new EditException("cannot replace a section with a value or a value with a section: " + path, path);
 		}
-		Value.Obj current = (Value.Obj) valueAt(path);
-		for (String key : current.members().keySet()) if (model.get(key) == null) removeAt(path.appended(key));
-		for (Map.Entry<String, Value> member : model.members().entrySet()) {
-			if (current.get(member.getKey()) == null) insertAt(path, member.getKey(), member.getValue(), Comments.NONE);
-			else setAt(path.appended(member.getKey()), member.getValue());
-		}
+		line.value = textOf(value);
 	}
 
 	@Override
@@ -243,6 +218,16 @@ public final class IniDocument extends CstDocument<Doc> {
 		List<Line> block = withComment(line, Optional.ofNullable(comment));
 		block.remove(block.size() - 1);
 		if (!block.isEmpty()) insertLines(start, block);
+	}
+
+	/** Puts a comment at the top of a document that is still empty. */
+	void writeBanner(String banner) {
+		if (banner == null || banner.isEmpty()) return;
+		edit(() -> {
+			List<Line> lines = withComment(new Line(Kind.BLANK), Optional.of(banner));
+			lines.remove(lines.size() - 1);
+			insertLines(0, lines);
+		});
 	}
 
 	// ------------------------------------------------------------------ line lookup

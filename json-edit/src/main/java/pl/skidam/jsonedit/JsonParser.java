@@ -1,9 +1,9 @@
 package pl.skidam.jsonedit;
 
 import pl.skidam.cstedit.ErrorKind;
-import pl.skidam.cstedit.ParseFailure;
-import pl.skidam.cstedit.Utf8;
 import pl.skidam.cstedit.Value;
+import pl.skidam.cstedit.internal.ParseFailure;
+import pl.skidam.cstedit.internal.Utf8;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -11,8 +11,8 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Strict, lossless CST parser supporting RFC 8259 JSON, JSONC, and JSON5 under a {@link JsonDialect}.
- * Also supports minimal-dialect auto-detection via {@link #parseAuto(byte[])}.
+ * Lossless parser for JSON, JSONC, and JSON5 that refuses syntax its {@link JsonDialect} lacks.
+ * {@link #detect(byte[])} works out the smallest dialect a file needs.
  */
 final class JsonParser {
 	static final int MAX_DEPTH = 255;
@@ -28,7 +28,7 @@ final class JsonParser {
 	private int col = 1;
 	private int depth;
 
-	// Tracked features for parseAuto() minimal dialect detection
+	// Tracked features for detect()
 	private boolean usedComments;
 	private boolean usedTrailingCommas;
 	private boolean usedSingleQuotes;
@@ -47,7 +47,7 @@ final class JsonParser {
 		return new JsonParser(input, dialect, false).parseDoc().doc();
 	}
 
-	static Parsed parseAuto(byte[] input) {
+	static Parsed detect(byte[] input) {
 		return new JsonParser(input, JsonDialect.JSON5, true).parseDoc();
 	}
 

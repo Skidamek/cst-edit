@@ -1,13 +1,16 @@
-package pl.skidam.cstedit;
+package pl.skidam.cstedit.internal;
+
+import pl.skidam.cstedit.Comments;
+import pl.skidam.cstedit.DocPath;
+import pl.skidam.cstedit.Document;
+import pl.skidam.cstedit.EditException;
+import pl.skidam.cstedit.Value;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -65,10 +68,10 @@ public abstract class CstDocument<T> implements Document {
 	protected abstract byte[] render(T cst);
 
 	/**
-	 * Derives the semantic root value of {@code cst} as a fresh copy.
+	 * Reads the values of {@code cst} as a fresh copy.
 	 *
 	 * @param cst tree to read
-	 * @return semantic root value
+	 * @return root value
 	 */
 	protected abstract Value toValue(T cst);
 
@@ -89,9 +92,10 @@ public abstract class CstDocument<T> implements Document {
 	protected abstract void checkValue(Value value);
 
 	/**
-	 * Replaces the value at an existing or missing non-root {@code path}.
+	 * Replaces the value at an existing {@code path}. Two objects or two arrays never reach this, except
+	 * for a format that asks for it in {@link #alignItems}.
 	 *
-	 * @param path target path
+	 * @param path existing path
 	 * @param value checked replacement
 	 */
 	protected abstract void setAt(DocPath path, Value value);
@@ -99,7 +103,7 @@ public abstract class CstDocument<T> implements Document {
 	/**
 	 * Replaces the value at {@code path} with one value given as source text.
 	 *
-	 * @param path target path
+	 * @param path existing path
 	 * @param source source text of one value
 	 */
 	protected abstract void setSourceAt(DocPath path, String source);
@@ -107,7 +111,7 @@ public abstract class CstDocument<T> implements Document {
 	/**
 	 * Inserts a member that must not exist yet.
 	 *
-	 * @param parent parent object path
+	 * @param parent path of an existing object
 	 * @param key member key
 	 * @param value checked member value
 	 * @param comments comments for the inserted subtree, by absolute path
@@ -157,24 +161,24 @@ public abstract class CstDocument<T> implements Document {
 	// ------------------------------------------------------------------ reading
 
 	@Override
-	public final byte[] text() {
+	public final byte[] bytes() {
 		return current().clone();
 	}
 
 	@Override
-	public final String textString() {
+	public final String text() {
 		return new String(current(), StandardCharsets.UTF_8);
 	}
 
 	@Override
-	public Value.Obj tree() {
+	public final Value.Obj tree() {
 		if (toValue(cst) instanceof Value.Obj root) return root;
 		throw new EditException("document root is not an object");
 	}
 
 	@Override
-	public boolean has(DocPath path) {
-		return valueAt(Objects.requireNonNull(path, "path")) != null;
+	public final Value get(DocPath path) {
+		return valueAt(Objects.requireNonNull(path, "path"));
 	}
 
 	private byte[] current() {
@@ -245,7 +249,7 @@ public abstract class CstDocument<T> implements Document {
 	public final void set(DocPath path, Value value) {
 		Objects.requireNonNull(path, "path");
 		checkValue(Objects.requireNonNull(value, "value"));
-		edit(() -> setAt(path, value));
+		edit(() -> write(path, value));
 	}
 
 	@Override
@@ -253,72 +257,41 @@ public abstract class CstDocument<T> implements Document {
 		Objects.requireNonNull(path, "path");
 		Objects.requireNonNull(source, "source");
 		Utf8.validateUtf16(source);
-		edit(() -> setSourceAt(path, source));
+		edit(() -> {
+			if (!has(path)) insertMissing(path, Value.str(""), Comments.NONE);
+			setSourceAt(path, source);
+		});
 	}
 
 	@Override
-	public final void arrayInsert(DocPath path, int index, Value value) {
+	public final void ensure(DocPath path, Value value, String comment) {
 		Objects.requireNonNull(path, "path");
 		checkValue(Objects.requireNonNull(value, "value"));
-		edit(() -> insertElementAt(path, index, value));
+		if (!has(path)) edit(() -> insertMissing(path, value, commentAt(path, comment)));
 	}
 
 	@Override
-	public final void arrayRemove(DocPath path, int index) {
+	public final void merge(DocPath path, Value.Obj members, Comments comments) {
 		Objects.requireNonNull(path, "path");
-		edit(() -> removeElementAt(path, index));
-	}
-
-	@Override
-	public final void setComment(DocPath path, String comment) {
-		Objects.requireNonNull(path, "path");
-		edit(() -> setCommentAt(path, comment));
-	}
-
-	@Override
-	public final void insertMember(DocPath parentPath, String key, Value value, String comment) {
-		Objects.requireNonNull(parentPath, "parentPath");
-		Objects.requireNonNull(key, "key");
-		checkValue(Objects.requireNonNull(value, "value"));
-		edit(() -> insertAt(parentPath, key, value, commentAt(parentPath.appended(key), comment)));
-	}
-
-	@Override
-	public final void removeMember(DocPath path) {
-		Objects.requireNonNull(path, "path");
-		edit(() -> removeAt(path));
-	}
-
-	@Override
-	public final void remove(DocPath path) {
-		requireMemberKey(Objects.requireNonNull(path, "path"));
-		if (has(path)) edit(() -> removeAt(path));
-	}
-
-	// ------------------------------------------------------------------ composed verbs
-
-	@Override
-	public final void reconcile(Value.Obj model, ReconcilePolicy policy) {
-		Objects.requireNonNull(policy, "policy");
-		checkValue(Objects.requireNonNull(model, "model"));
-		edit(() -> reconcileMembers(DocPath.root(), tree(), model, policy));
-	}
-
-	@Override
-	public final void ensure(DocPath path, Value defaultValue, String comment) {
-		String key = requireMemberKey(Objects.requireNonNull(path, "path"));
-		checkValue(Objects.requireNonNull(defaultValue, "defaultValue"));
-		if (has(path)) return;
-		edit(() -> addMissing(path.parent(), Value.obj().put(key, defaultValue), commentAt(path, comment)));
-	}
-
-	@Override
-	public final void materialize(DocPath prefix, Value.Obj additions, Comments comments) {
-		Objects.requireNonNull(prefix, "prefix");
 		Objects.requireNonNull(comments, "comments");
-		checkValue(Objects.requireNonNull(additions, "additions"));
-		if (additions.isEmpty()) return;
-		edit(() -> addMissing(prefix, additions, comments));
+		checkValue(Objects.requireNonNull(members, "members"));
+		if (members.isEmpty()) return;
+		edit(() -> {
+			Value have = valueAt(path);
+			if (have == null) insertMissing(path, members, comments);
+			else align(path, have, members, false, comments);
+		});
+	}
+
+	@Override
+	public final boolean remove(DocPath path) {
+		if (Objects.requireNonNull(path, "path").isRoot()) throw new EditException("cannot remove the document root", path);
+		if (!has(path)) return false;
+		edit(() -> {
+			if (path.last() instanceof DocPath.Segment.Index item) removeElementAt(path.parent(), item.index());
+			else removeAt(path);
+		});
+		return true;
 	}
 
 	@Override
@@ -332,99 +305,128 @@ public abstract class CstDocument<T> implements Document {
 		if (has(from)) edit(() -> move(from, to));
 	}
 
+	@Override
+	public final void insert(DocPath path, Value value) {
+		Objects.requireNonNull(path, "path");
+		checkValue(Objects.requireNonNull(value, "value"));
+		if (path.isRoot() || !(path.last() instanceof DocPath.Segment.Index item)) {
+			throw new EditException("path does not end with a list position: " + path, path);
+		}
+		edit(() -> insertItem(path.parent(), item.index(), value));
+	}
+
+	@Override
+	public final void append(DocPath path, Value value) {
+		Objects.requireNonNull(path, "path");
+		checkValue(Objects.requireNonNull(value, "value"));
+		edit(() -> insertItem(path, valueAt(path) instanceof Value.Arr items ? items.size() : 0, value));
+	}
+
+	@Override
+	public final void setComment(DocPath path, String comment) {
+		Objects.requireNonNull(path, "path");
+		edit(() -> setCommentAt(path, comment));
+	}
+
+	// ------------------------------------------------------------------ composed verbs
+
 	/**
-	 * Aligns the members of the object at {@code path} with {@code model}.
+	 * Makes {@code path} hold {@code value}, adding it when missing and otherwise changing only what
+	 * differs.
 	 *
-	 * @param path object path
-	 * @param current current members
-	 * @param model target members
-	 * @param policy array reconciliation strategy
+	 * @param path path of the value
+	 * @param value checked value
 	 */
-	protected final void reconcileMembers(DocPath path, Value.Obj current, Value.Obj model, ReconcilePolicy policy) {
-		for (Map.Entry<String, Value> entry : current.members().entrySet()) {
-			Value have = entry.getValue();
-			Value want = model.get(entry.getKey());
-			if (want == null || want.equals(have)) continue;
-			DocPath child = path.appended(entry.getKey());
-			if (have instanceof Value.Obj haveObj && want instanceof Value.Obj wantObj) {
-				reconcileMembers(child, haveObj, wantObj, policy);
-			} else if (have instanceof Value.Arr haveArr && want instanceof Value.Arr wantArr) {
-				reconcileArray(child, haveArr, wantArr, policy);
-			} else {
-				setAt(child, want);
-			}
+	protected final void write(DocPath path, Value value) {
+		Value have = valueAt(path);
+		if (have == null) insertMissing(path, value, Comments.NONE);
+		else align(path, have, value, true, Comments.NONE);
+	}
+
+	/** Changes {@code have} at {@code path} into {@code want}, dropping members only {@code have} has when {@code exact}. */
+	private void align(DocPath path, Value have, Value want, boolean exact, Comments comments) {
+		if (want.equals(have)) return;
+		if (have instanceof Value.Obj current && want instanceof Value.Obj model) {
+			alignMembers(path, current, model, exact, comments);
+		} else if (have instanceof Value.Arr current && want instanceof Value.Arr model) {
+			alignItems(path, current, model);
+		} else {
+			setAt(path, want);
 		}
 	}
 
+	private void alignMembers(DocPath path, Value.Obj current, Value.Obj model, boolean exact, Comments comments) {
+		// Insert before removing, so new members always have neighbors to copy layout from
+		for (Map.Entry<String, Value> entry : model.members().entrySet()) {
+			Value have = current.get(entry.getKey());
+			if (have == null) insertAt(path, entry.getKey(), entry.getValue(), comments);
+			else align(path.appended(entry.getKey()), have, entry.getValue(), exact, comments);
+		}
+		if (!exact) return;
+		for (String key : current.members().keySet()) {
+			if (!model.containsKey(key)) removeAt(path.appended(key));
+		}
+		// A TOML table without a header of its own exists only through its members
+		if (!has(path)) insertMissing(path, Value.obj(), Comments.NONE);
+	}
+
 	/**
-	 * Aligns the array at {@code path} with {@code model}, keeping matching elements in place.
+	 * Changes the array at {@code path} from {@code current} into {@code model}. Equal items stay where
+	 * they are, and an object or array in the place of another one of its kind is changed in place.
 	 *
 	 * @param path array path
-	 * @param current current elements
-	 * @param model target elements
-	 * @param policy array reconciliation strategy
+	 * @param current current items
+	 * @param model wanted items
 	 */
-	protected void reconcileArray(DocPath path, Value.Arr current, Value.Arr model, ReconcilePolicy policy) {
-		boolean sync = policy == ReconcilePolicy.SYNC;
+	protected void alignItems(DocPath path, Value.Arr current, Value.Arr model) {
 		List<int[]> matches = Lcs.matches(current.elements(), model.elements());
-		if (matches == null) {
-			if (!sync) {
-				appendMissing(path, current, model);
+		if (matches == null) matches = List.of();
+		int haveEnd = current.size();
+		int wantEnd = model.size();
+		// Right to left, so the indexes of items further left stay valid
+		for (int m = matches.size() - 1; m >= -1; m--) {
+			int haveStart = m < 0 ? 0 : matches.get(m)[0] + 1;
+			int wantStart = m < 0 ? 0 : matches.get(m)[1] + 1;
+			int paired = Math.min(haveEnd - haveStart, wantEnd - wantStart);
+			for (int i = wantEnd - 1; i >= wantStart + paired; i--) insertElementAt(path, haveEnd, model.get(i));
+			for (int i = haveEnd - 1; i >= haveStart + paired; i--) removeElementAt(path, i);
+			for (int i = paired - 1; i >= 0; i--) {
+				replaceItem(path, haveStart + i, current.get(haveStart + i), model.get(wantStart + i));
+			}
+			haveEnd = haveStart - 1;
+			wantEnd = wantStart - 1;
+		}
+	}
+
+	private void replaceItem(DocPath path, int index, Value have, Value want) {
+		boolean sameKind = have instanceof Value.Obj && want instanceof Value.Obj
+				|| have instanceof Value.Arr && want instanceof Value.Arr;
+		if (sameKind) {
+			align(path.appended(index), have, want, true, Comments.NONE);
+			return;
+		}
+		// The comment of the old item describes the old item, so it goes away with it
+		insertElementAt(path, index, want);
+		removeElementAt(path, index + 1);
+	}
+
+	private void insertItem(DocPath list, int index, Value value) {
+		if (index == 0 && !has(list)) insertMissing(list, Value.arr(value), Comments.NONE);
+		else insertElementAt(list, index, value);
+	}
+
+	/** Inserts a value at a path that does not exist, together with the parents it needs. */
+	private void insertMissing(DocPath path, Value value, Comments comments) {
+		Value inserted = value;
+		for (DocPath at = path; ; at = at.parent()) {
+			if (!(at.last() instanceof DocPath.Segment.Key key)) throw new EditException("list item does not exist: " + at, at);
+			DocPath parent = at.parent();
+			if (has(parent)) {
+				if (!(valueAt(parent) instanceof Value.Obj)) throw new EditException("not an object: " + parent, parent);
+				insertAt(parent, key.name(), inserted, comments);
 				return;
 			}
-			matches = List.of();
-		}
-		// Insert before removing, so new elements always have neighbors to copy layout from
-		int[] insertedBefore = new int[current.size() + 1];
-		int match = 0;
-		int added = 0;
-		for (int target = 0; target < model.size(); target++) {
-			if (match < matches.size() && matches.get(match)[1] == target) {
-				match++;
-				continue;
-			}
-			int next = match < matches.size() ? matches.get(match)[0] : current.size();
-			insertElementAt(path, next + added, model.get(target));
-			insertedBefore[next]++;
-			added++;
-		}
-		if (!sync) return;
-		int last = matches.size() - 1;
-		for (int i = current.size() - 1; i >= 0; i--) {
-			added -= insertedBefore[i + 1];
-			if (last >= 0 && matches.get(last)[0] == i) {
-				last--;
-			} else {
-				removeElementAt(path, i + added);
-			}
-		}
-	}
-
-	private void appendMissing(DocPath path, Value.Arr current, Value.Arr model) {
-		Set<Value> present = new HashSet<>(current.elements());
-		int size = current.size();
-		for (Value element : model.elements()) {
-			if (present.add(element)) insertElementAt(path, size++, element);
-		}
-	}
-
-	/**
-	 * Adds the members of {@code additions} that the object at {@code prefix} lacks, creating missing
-	 * ancestors.
-	 *
-	 * @param prefix object path
-	 * @param additions checked members
-	 * @param comments comments for new nodes, by absolute path
-	 */
-	protected void addMissing(DocPath prefix, Value.Obj additions, Comments comments) {
-		ensureObject(prefix, comments);
-		for (Map.Entry<String, Value> entry : additions.members().entrySet()) {
-			DocPath path = prefix.appended(entry.getKey());
-			if (!has(path)) {
-				insertAt(prefix, entry.getKey(), entry.getValue(), comments);
-			} else if (entry.getValue() instanceof Value.Obj nested) {
-				addMissing(path, nested, comments);
-			}
+			inserted = Value.obj().put(key.name(), inserted);
 		}
 	}
 
@@ -439,34 +441,16 @@ public abstract class CstDocument<T> implements Document {
 			removeAt(from);
 			return;
 		}
-		String key = requireMemberKey(to);
 		if (from.parent().equals(to.parent())) {
-			renameAt(from, key);
+			renameAt(from, requireMemberKey(to));
 			return;
 		}
 		Value value = valueAt(from);
 		String source = source(from);
-		Optional<String> comment = attachedComment(from);
+		Comments comment = commentAt(to, comment(from).orElse(null));
 		removeAt(from);
-		ensureObject(to.parent(), Comments.NONE);
-		insertAt(to.parent(), key, value, commentAt(to, comment.orElse(null)));
+		insertMissing(to, value, comment);
 		setSourceAt(to, source);
-	}
-
-	private void ensureObject(DocPath path, Comments comments) {
-		DocPath parent = DocPath.root();
-		for (DocPath.Segment segment : path.segments()) {
-			DocPath child = segment instanceof DocPath.Segment.Key key
-					? parent.appended(key.name()) : parent.appended(((DocPath.Segment.Index) segment).index());
-			if (!has(child)) {
-				if (!(segment instanceof DocPath.Segment.Key key)) {
-					throw new EditException("array element does not exist: " + child, child);
-				}
-				insertAt(parent, key.name(), Value.obj(), comments);
-			}
-			parent = child;
-		}
-		if (!(valueAt(path) instanceof Value.Obj)) throw new EditException("not an object: " + path, path);
 	}
 
 	/**
@@ -474,11 +458,11 @@ public abstract class CstDocument<T> implements Document {
 	 *
 	 * @param path member path
 	 * @return last key
-	 * @throws EditException if {@code path} is the root or an array element
+	 * @throws EditException if {@code path} is the root or a list item
 	 */
 	protected static String requireMemberKey(DocPath path) {
 		if (path.isRoot() || !(path.last() instanceof DocPath.Segment.Key key)) {
-			throw new EditException("operation addresses object members, not the root or array elements: " + path, path);
+			throw new EditException("path does not end with a key: " + path, path);
 		}
 		return key.name();
 	}

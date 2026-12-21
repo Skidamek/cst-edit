@@ -1,4 +1,7 @@
-package pl.skidam.cstedit;
+package pl.skidam.cstedit.internal;
+
+import pl.skidam.cstedit.EditException;
+import pl.skidam.cstedit.Value;
 
 import java.util.IdentityHashMap;
 import java.util.Map;

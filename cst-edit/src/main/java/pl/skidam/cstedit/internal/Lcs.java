@@ -1,10 +1,12 @@
-package pl.skidam.cstedit;
+package pl.skidam.cstedit.internal;
+
+import pl.skidam.cstedit.Value;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Longest common subsequence over semantic {@link Value} equality for array reconciliation.
+ * Longest common subsequence of two lists of {@link Value}s.
  *
  * <p>Trims common prefixes and suffixes in O(N) before allocating the DP matrix, and returns
  * {@code null} when the remaining middle matrix would exceed {@link #MAX_CELLS} so callers can take

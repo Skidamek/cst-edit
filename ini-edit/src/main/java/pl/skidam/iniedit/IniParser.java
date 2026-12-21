@@ -1,8 +1,8 @@
 package pl.skidam.iniedit;
 
 import pl.skidam.cstedit.ErrorKind;
-import pl.skidam.cstedit.ParseFailure;
-import pl.skidam.cstedit.Utf8;
+import pl.skidam.cstedit.internal.ParseFailure;
+import pl.skidam.cstedit.internal.Utf8;
 import pl.skidam.iniedit.IniCst.Doc;
 import pl.skidam.iniedit.IniCst.Kind;
 import pl.skidam.iniedit.IniCst.Line;

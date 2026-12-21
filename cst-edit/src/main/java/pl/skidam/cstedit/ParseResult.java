@@ -1,9 +1,6 @@
 package pl.skidam.cstedit;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Objects;
-import java.util.function.Function;
-import java.util.function.Supplier;
 
 /**
  * Outcome of parsing a document: either a parsed {@link Document} of type {@code D} or a
@@ -55,36 +52,6 @@ public sealed interface ParseResult<D extends Document> permits ParseResult.Ok, 
 	 */
 	static <D extends Document> ParseResult<D> err(ParseError error) {
 		return new Err<>(error);
-	}
-
-	/**
-	 * Runs a parser and reports its {@link ParseFailure} as a failed {@link ParseResult}.
-	 *
-	 * @param <D> concrete {@link Document} type
-	 * @param parser parser producing a document
-	 * @return parse outcome
-	 */
-	static <D extends Document> ParseResult<D> of(Supplier<D> parser) {
-		try {
-			return ok(parser.get());
-		} catch (ParseFailure failure) {
-			return err(failure.error());
-		}
-	}
-
-	/**
-	 * Encodes {@code text} as UTF-8 and parses it, reporting unpaired surrogates as
-	 * {@link ErrorKind#INVALID_UTF8}.
-	 *
-	 * @param <D> concrete {@link Document} type
-	 * @param text source text
-	 * @param parser parser over UTF-8 bytes
-	 * @return parse outcome
-	 */
-	static <D extends Document> ParseResult<D> ofText(String text, Function<byte[], ParseResult<D>> parser) {
-		int bad = Utf8.firstUnpairedSurrogate(Objects.requireNonNull(text, "text"));
-		if (bad >= 0) return err(Utf8.unpairedSurrogateError(text, bad));
-		return parser.apply(text.getBytes(StandardCharsets.UTF_8));
 	}
 
 	/**

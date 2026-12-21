@@ -7,7 +7,7 @@ tasks.named<Jar>("jar") {
 publishing {
     publications.named<MavenPublication>("mavenJava") {
         pom {
-            description.set("Zero-dependency Java 17 shared core for lossless concrete syntax tree (CST) document editors.")
+            description.set("Shared code of toml-edit, json-edit, and ini-edit.")
         }
     }
 }

@@ -20,7 +20,7 @@ final class CstInlineTableEditor {
 				? CstEntryEditor.buildSingleKeyPath(keys.get(0))
 				: CstEntryEditor.buildDottedKeyPath(keys);
 		List<Cst.Tok> eqTrivia = Cst.eqTrivia();
-		Cst.Val val = Cst.parseInlineVal(value);
+		Cst.Val val = TomlWriter.spell(value, null);
 
 		if (isSingleLine(tbl)) {
 			// Preserve TOML 1.0.0 single-line compatibility; omit comments (inline tables cannot carry comments in 1.0.0)
@@ -121,7 +121,7 @@ final class CstInlineTableEditor {
 				? CstEntryEditor.buildSingleKeyPath(prefix.get(0))
 				: CstEntryEditor.buildDottedKeyPath(prefix);
 		List<Cst.Tok> eqTrivia = Cst.eqTrivia();
-		Cst.Val val = Cst.parseInlineVal(value);
+		Cst.Val val = TomlWriter.spell(value, null);
 		boolean isLast = firstIdx == tbl.entries.size();
 		Cst.Tok comma = !isLast ? new Cst.Tok(Cst.TokKind.PUNCT, new byte[] {','})
 				: (lastRemoved.comma != null && !isSingleLine(tbl) ? lastRemoved.comma : null);

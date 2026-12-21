@@ -22,7 +22,7 @@ tasks.register<JavaExec>("fuzz") {
 publishing {
     publications.named<MavenPublication>("mavenJava") {
         pom {
-            description.set("Zero-dependency Java 17 lossless JSON, JSONC, and JSON5 concrete syntax tree (CST) editor.")
+            description.set("Changes values in JSON, JSONC, and JSON5 files and keeps comments and formatting.")
         }
     }
 }

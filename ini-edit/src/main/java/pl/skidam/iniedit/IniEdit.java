@@ -1,48 +1,123 @@
 package pl.skidam.iniedit;
 
+import pl.skidam.cstedit.Comments;
+import pl.skidam.cstedit.DocPath;
 import pl.skidam.cstedit.ParseResult;
+import pl.skidam.cstedit.Value;
+import pl.skidam.cstedit.internal.Parsing;
 
 import java.util.Objects;
 
-/**
- * Public entry point for lossless parsing of INI, {@code .properties}, and other
- * one-entry-per-line files, such as Minecraft's {@code options.txt}.
- */
+/** Reads and writes INI files, Java properties, and other {@code key=value} or {@code key:value} files. */
 public final class IniEdit {
 	private IniEdit() {}
 
 	/**
-	 * Parses a UTF-8 line file, working out whether it separates keys with {@code =} or {@code :}.
+	 * Parses a file, working out whether it separates keys and values with {@code =} or {@code :}.
 	 *
-	 * @param bytes raw UTF-8 bytes
-	 * @return parsed {@link IniDocument} or positioned parse error
+	 * @param bytes UTF-8 file content
+	 * @return the document, or the position and reason of the first error
 	 */
 	public static ParseResult<IniDocument> parse(byte[] bytes) {
-		byte[] owned = Objects.requireNonNull(bytes, "bytes").clone();
-		return ParseResult.of(() -> new IniDocument(IniParser.parse(owned), owned));
+		return Parsing.bytes(bytes, owned -> new IniDocument(IniParser.parse(owned), owned));
 	}
 
 	/**
-	 * Parses a line file from a Java {@link String}, working out its separator.
+	 * Parses text, like {@link #parse(byte[])}.
 	 *
-	 * @param text source text
-	 * @return parsed {@link IniDocument} or positioned parse error
+	 * @param text file content
+	 * @return the document, or the position and reason of the first error
 	 */
 	public static ParseResult<IniDocument> parse(String text) {
-		return ParseResult.ofText(text, IniEdit::parse);
+		return Parsing.text(text, owned -> new IniDocument(IniParser.parse(owned), owned));
 	}
 
 	/**
-	 * Parses a UTF-8 line file whose separator is already known. Use it for a fragment that belongs to
-	 * another document, where too few lines are left to tell the separator.
+	 * Parses a file whose separator is known, for example because the file may be too short to tell.
 	 *
-	 * @param bytes raw UTF-8 bytes
+	 * @param bytes UTF-8 file content
 	 * @param separator {@code '='} or {@code ':'}
-	 * @return parsed {@link IniDocument} or positioned parse error
+	 * @return the document, or the position and reason of the first error
 	 */
 	public static ParseResult<IniDocument> parse(byte[] bytes, char separator) {
-		IniDocument.checkSeparator(separator);
-		byte[] owned = Objects.requireNonNull(bytes, "bytes").clone();
-		return ParseResult.of(() -> new IniDocument(IniParser.parse(owned, separator), owned));
+		checkSeparator(separator);
+		return Parsing.bytes(bytes, owned -> document(owned, separator));
+	}
+
+	/**
+	 * Parses text whose separator is known, like {@link #parse(byte[], char)}.
+	 *
+	 * @param text file content
+	 * @param separator {@code '='} or {@code ':'}
+	 * @return the document, or the position and reason of the first error
+	 */
+	public static ParseResult<IniDocument> parse(String text, char separator) {
+		checkSeparator(separator);
+		return Parsing.text(text, owned -> document(owned, separator));
+	}
+
+	/**
+	 * Creates an empty document that separates keys and values with {@code =}.
+	 *
+	 * @return document without any keys
+	 */
+	public static IniDocument empty() {
+		return empty('=');
+	}
+
+	/**
+	 * Creates an empty document.
+	 *
+	 * @param separator {@code '='} or {@code ':'}
+	 * @return document without any keys
+	 */
+	public static IniDocument empty(char separator) {
+		checkSeparator(separator);
+		return document(new byte[0], separator);
+	}
+
+	/**
+	 * Writes a new file with {@code =} between keys and values.
+	 *
+	 * @param tree values to write
+	 * @return UTF-8 file content
+	 */
+	public static byte[] write(Value.Obj tree) {
+		return write(tree, Comments.NONE);
+	}
+
+	/**
+	 * Writes a new file with comments and {@code =} between keys and values.
+	 *
+	 * @param tree values to write
+	 * @param comments banner and comments to write along
+	 * @return UTF-8 file content
+	 */
+	public static byte[] write(Value.Obj tree, Comments comments) {
+		return write(tree, comments, '=');
+	}
+
+	/**
+	 * Writes a new file.
+	 *
+	 * @param tree values to write
+	 * @param comments banner and comments to write along
+	 * @param separator {@code '='} or {@code ':'}
+	 * @return UTF-8 file content
+	 */
+	public static byte[] write(Value.Obj tree, Comments comments, char separator) {
+		Objects.requireNonNull(tree, "tree");
+		IniDocument doc = empty(separator);
+		doc.writeBanner(comments.banner());
+		doc.merge(DocPath.root(), tree, comments);
+		return doc.bytes();
+	}
+
+	private static IniDocument document(byte[] bytes, char separator) {
+		return new IniDocument(IniParser.parse(bytes, separator), bytes);
+	}
+
+	private static void checkSeparator(char separator) {
+		if (separator != '=' && separator != ':') throw new IllegalArgumentException("separator must be '=' or ':'");
 	}
 }

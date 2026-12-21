@@ -22,7 +22,7 @@ tasks.register<JavaExec>("fuzz") {
 publishing {
     publications.named<MavenPublication>("mavenJava") {
         pom {
-            description.set("Zero-dependency Java 17 lossless TOML 1.1.0 concrete syntax tree (CST) editor.")
+            description.set("Changes values in TOML files and keeps comments and formatting.")
         }
     }
 }

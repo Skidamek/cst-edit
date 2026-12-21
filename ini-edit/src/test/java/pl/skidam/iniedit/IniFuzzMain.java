@@ -46,7 +46,7 @@ public final class IniFuzzMain {
 			ParseResult<IniDocument> parsed = IniEdit.parse(bytes);
 			if (!parsed.isOk()) continue;
 			valid++;
-			check(Arrays.equals(bytes, parsed.document().text()), "roundtrip", text);
+			check(Arrays.equals(bytes, parsed.document().bytes()), "roundtrip", text);
 			for (int n = 0; n < 5; n++) edit(parsed.document(), rng);
 		}
 		return valid;
@@ -54,7 +54,7 @@ public final class IniFuzzMain {
 
 	private static void edit(IniDocument doc, Random rng) {
 		Value.Obj model = doc.tree();
-		String before = doc.textString();
+		String before = doc.text();
 		List<String> sections = new ArrayList<>();
 		model.members().forEach((key, value) -> {
 			if (value instanceof Value.Obj) sections.add(key);
@@ -71,7 +71,7 @@ public final class IniFuzzMain {
 		try {
 			if (!exists) {
 				if (root && rng.nextInt(4) == 0) value = Value.obj().put("k", value);
-				doc.insertMember(parent, key, value, rng.nextInt(3) == 0 ? "note" : null);
+				doc.ensure(path, value, rng.nextInt(3) == 0 ? "note" : null);
 				members.put(key, value);
 			} else if (rng.nextInt(3) == 0) {
 				doc.remove(path);
@@ -82,13 +82,13 @@ public final class IniFuzzMain {
 				replaced = true;
 			}
 		} catch (EditException refused) {
-			check(before.equals(doc.textString()), "rollback", before);
+			check(before.equals(doc.text()), "rollback", before);
 			return;
 		}
-		check(model.equals(doc.tree()), "model mismatch after editing " + path, before + "\n----\n" + doc.textString());
+		check(model.equals(doc.tree()), "model mismatch after editing " + path, before + "\n----\n" + doc.text());
 		if (replaced) {
 			String[] old = before.split("(?<=\\n)|(?<=\\r)(?!\\n)", -1);
-			String[] now = doc.textString().split("(?<=\\n)|(?<=\\r)(?!\\n)", -1);
+			String[] now = doc.text().split("(?<=\\n)|(?<=\\r)(?!\\n)", -1);
 			int changed = 0;
 			for (int i = 0; i < old.length; i++) if (!old[i].equals(now[i])) changed++;
 			check(old.length == now.length && changed <= 1, "set touched other lines", before);

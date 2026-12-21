@@ -1,6 +1,7 @@
 package pl.skidam.tomledit;
 
 import pl.skidam.cstedit.*;
+import pl.skidam.cstedit.internal.ParseFailure;
 
 import java.time.DateTimeException;
 import java.time.LocalDate;
@@ -11,7 +12,7 @@ import java.time.ZoneOffset;
 
 /**
  * Pure, stateless decoder for TOML 1.1.0 bare scalar tokens: booleans, integers (decimal/hex/octal/binary),
- * IEEE 754 floats (including {@code inf}/{@code nan}), and RFC 3339 date/time literals.
+ * IEEE 754 floats (including {@code inf}/{@code nan}), and date and time literals.
  */
 final class TomlScalarParser {
 	private TomlScalarParser() {}

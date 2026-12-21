@@ -1,6 +1,8 @@
 package pl.skidam.tomledit;
 
 import pl.skidam.cstedit.*;
+import pl.skidam.cstedit.internal.TemporalFormat;
+import pl.skidam.cstedit.internal.Utf8;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -10,13 +12,12 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Canonical TOML writer emitting the TOML 1.0.0-compatible subset (UTF-8, no BOM, LF).
+ * Writes values as TOML that 1.0 parsers can read too.
  *
- * <p>Always formats from semantic values (never raw {@code literal} provenance). Emits root
- * scalar/array entries before any {@code [table]} header, uses single-quoted literal strings for
- * globs and Windows paths where legal, and attaches {@link Comments} at any path depth.
+ * <p>Root entries go above any {@code [table]} header, numbers and dates are spelled the usual way, and
+ * {@link Comments} can go above any key, section, or array table.
  */
-final class CanonicalWriter {
+final class TomlWriter {
 	private static final int MAX_DEPTH = TomlParser.MAX_DEPTH;
 
 	private final StringBuilder out = new StringBuilder();
@@ -28,7 +29,7 @@ final class CanonicalWriter {
 	/** Set after a headerless parent emits its comment, so the first nested header follows the comment without a blank line. */
 	private boolean suppressSectionSeparator;
 
-	private CanonicalWriter(Comments comments) {
+	private TomlWriter(Comments comments) {
 		this.comments = comments;
 	}
 
@@ -39,7 +40,7 @@ final class CanonicalWriter {
 	static String writeString(Value.Obj root, Comments comments) {
 		Objects.requireNonNull(root, "root");
 		Objects.requireNonNull(comments, "comments");
-		CanonicalWriter writer = new CanonicalWriter(comments);
+		TomlWriter writer = new TomlWriter(comments);
 		writer.writeDocument(root);
 		String rendered = writer.out.toString();
 		Utf8.validateUtf16(rendered);
@@ -49,11 +50,55 @@ final class CanonicalWriter {
 	/** Formats a single value in inline TOML 1.0.0 form with strict UTF-8 / cycle / depth validation. */
 	static String formatInline(Value value) {
 		Objects.requireNonNull(value, "value");
-		CanonicalWriter writer = new CanonicalWriter(Comments.NONE);
+		TomlWriter writer = new TomlWriter(Comments.NONE);
 		writer.writeInlineValue(value);
 		String rendered = writer.out.toString();
 		Utf8.validateUtf16(rendered);
 		return rendered;
+	}
+
+	/**
+	 * Spells {@code value} for a place inside a document. A string keeps the kind of quotes of the string
+	 * {@code like}, where they can hold it.
+	 */
+	static Cst.Val spell(Value value, Cst.Val like) {
+		String spelled = null;
+		if (value instanceof Value.Str text && like instanceof Cst.Scalar scalar && scalar.value instanceof Value.Str) {
+			spelled = spellLike(text.value(), new String(scalar.token.bytes(), StandardCharsets.UTF_8));
+		}
+		if (spelled == null) spelled = formatInline(value);
+		return TomlParser.parseValue(Utf8.encodeStrict(spelled));
+	}
+
+	private static String spellLike(String text, String like) {
+		boolean literal = like.startsWith("'");
+		if (!like.startsWith("\"\"\"") && !like.startsWith("'''")) {
+			if (!literal) return formatBasicString(text);
+			return canBeLiteral(text, false) ? "'" + text + "'" : null;
+		}
+		String quotes = like.substring(0, 3);
+		String body = like.substring(3);
+		String newline = body.startsWith("\r\n") ? "\r\n" : body.startsWith("\n") || text.startsWith("\n") || text.startsWith("\r\n") ? "\n" : "";
+		if (literal) return canBeLiteral(text, true) ? quotes + newline + text + quotes : null;
+		// Line breaks stay readable; everything else is escaped as in a one-line string
+		StringBuilder out = new StringBuilder(quotes).append(newline);
+		String[] lines = text.split("\n", -1);
+		for (int i = 0; i < lines.length; i++) {
+			if (i > 0) out.append('\n');
+			String escaped = formatBasicString(lines[i]);
+			out.append(escaped, 1, escaped.length() - 1);
+		}
+		return out.append(quotes).toString();
+	}
+
+	private static boolean canBeLiteral(String text, boolean multiline) {
+		if (multiline ? text.contains("'''") || text.endsWith("'") : text.indexOf('\'') >= 0) return false;
+		for (int i = 0; i < text.length(); i++) {
+			char c = text.charAt(i);
+			boolean lineBreak = c == '\n' || c == '\r' && i + 1 < text.length() && text.charAt(i + 1) == '\n';
+			if (!(multiline && lineBreak) && (c < 0x20 && c != '\t' || c == 0x7F)) return false;
+		}
+		return true;
 	}
 
 	private void writeDocument(Value.Obj root) {
@@ -179,17 +224,17 @@ final class CanonicalWriter {
 		} else if (value instanceof Value.Int i) {
 			out.append(i.value());
 		} else if (value instanceof Value.Float f) {
-			out.append(Value.Float.formatCanonical(f.value()));
+			out.append(Value.Float.format(f.value()));
 		} else if (value instanceof Value.Bool b) {
 			out.append(b.value() ? "true" : "false");
 		} else if (value instanceof Value.OffsetDateTimeVal dt) {
-			out.append(formatOffsetDateTime(dt.value()));
+			out.append(TemporalFormat.formatOffsetDateTime(dt.value()));
 		} else if (value instanceof Value.LocalDateTimeVal dt) {
-			out.append(formatLocalDateTime(dt.value()));
+			out.append(TemporalFormat.formatLocalDateTime(dt.value()));
 		} else if (value instanceof Value.LocalDateVal d) {
-			out.append(formatLocalDate(d.value()));
+			out.append(TemporalFormat.formatLocalDate(d.value()));
 		} else if (value instanceof Value.LocalTimeVal t) {
-			out.append(formatLocalTime(t.value()));
+			out.append(TemporalFormat.formatLocalTime(t.value()));
 		} else if (value instanceof Value.Arr arr) {
 			enterInline(arr);
 			try {
@@ -256,17 +301,9 @@ final class CanonicalWriter {
 		out.append(formatString(s));
 	}
 
-	/** Uses single-quoted literal strings when the string contains \ or " and is legal in TOML literal strings. */
+	/** Uses single quotes for text that is easier to read without escapes, such as globs and Windows paths. */
 	private static boolean preferLiteralString(String s) {
-		boolean hasBackslashOrQuote = false;
-		for (int i = 0; i < s.length(); i++) {
-			char c = s.charAt(i);
-			if (c == '\'' || c == '\n' || c == '\r' || (c < 0x20 && c != '\t') || c == 0x7F) {
-				return false;
-			}
-			if (c == '\\' || c == '"') hasBackslashOrQuote = true;
-		}
-		return hasBackslashOrQuote;
+		return (s.indexOf('\\') >= 0 || s.indexOf('"') >= 0) && canBeLiteral(s, false);
 	}
 
 	static String formatBasicString(String s) {
@@ -362,57 +399,5 @@ final class CanonicalWriter {
 
 	private void leaveCycleOnly(Object container) {
 		active.remove(container);
-	}
-
-	/** Formats a LocalTime with explicit seconds (TOML 1.0.0 compatible). */
-	static String formatLocalTime(java.time.LocalTime t) {
-		StringBuilder sb = new StringBuilder(18);
-		append2(sb, t.getHour());
-		sb.append(':');
-		append2(sb, t.getMinute());
-		sb.append(':');
-		append2(sb, t.getSecond());
-		int nano = t.getNano();
-		if (nano != 0) {
-			sb.append('.');
-			String frac = String.format(java.util.Locale.ROOT, "%09d", nano);
-			int end = frac.length();
-			while (end > 1 && frac.charAt(end - 1) == '0') end--;
-			sb.append(frac, 0, end);
-		}
-		return sb.toString();
-	}
-
-	static void validateYear(int year) {
-		if (year < 0 || year > 9999) {
-			throw new EditException("TOML dates require 4-digit year 0000..9999, got: " + year);
-		}
-	}
-
-	static void validateOffset(java.time.ZoneOffset off) {
-		if (off.getTotalSeconds() % 60 != 0) {
-			throw new EditException("TOML timezone offsets cannot include seconds, got: " + off);
-		}
-	}
-
-	static String formatLocalDate(java.time.LocalDate d) {
-		int year = d.getYear();
-		validateYear(year);
-		return String.format(java.util.Locale.ROOT, "%04d-%02d-%02d", year, d.getMonthValue(), d.getDayOfMonth());
-	}
-
-	static String formatLocalDateTime(java.time.LocalDateTime dt) {
-		return formatLocalDate(dt.toLocalDate()) + "T" + formatLocalTime(dt.toLocalTime());
-	}
-
-	static String formatOffsetDateTime(java.time.OffsetDateTime odt) {
-		java.time.ZoneOffset off = odt.getOffset();
-		validateOffset(off);
-		String offStr = off.getTotalSeconds() == 0 ? "Z" : off.getId();
-		return formatLocalDate(odt.toLocalDate()) + "T" + formatLocalTime(odt.toLocalTime()) + offStr;
-	}
-
-	private static void append2(StringBuilder sb, int v) {
-		sb.append((char) ('0' + (v / 10))).append((char) ('0' + (v % 10)));
 	}
 }

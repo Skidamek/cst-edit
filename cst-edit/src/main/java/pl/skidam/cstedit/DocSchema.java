@@ -1,35 +1,29 @@
 package pl.skidam.cstedit;
 
-import java.nio.charset.StandardCharsets;
+import pl.skidam.cstedit.internal.ValueTrees;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiFunction;
 
 /**
- * Declarative schema of defaults and comments for fresh canonical generation and lossless
- * convergence of existing {@link Document}s.
+ * Describes the settings a config file has: their default values and the comments above them. Use it
+ * to write a new file and to bring an existing one up to date.
  *
- * <p>A schema is an immutable tree of keyed nodes. Each node can carry a default value, a comment
- * used both for canonical output and when the value or section is materialized, and a dynamic
- * map-of-tables entry schema ({@link Builder#dynamicTable(DocPath, DocSchema)}).
+ * <p>A setting is declared with {@link Builder#field(DocPath, Value, String)}, and a section whose
+ * keys are chosen by the user, such as {@code [groups.<name>]}, with
+ * {@link Builder#dynamicTable(DocPath, DocSchema)}. The entries of such a section can have a schema of
+ * their own, whose root comment goes above each entry.
  *
- * <p>A {@code DocSchema} can describe a full document (with an optional top-of-file banner) or a
- * reusable sub-table, such as a single dynamic section entry. The {@code prefix} overloads
- * {@link #ensureDefaults(Document, DocPath)} and {@link #addCommentsTo(Comments.Builder, DocPath)}
- * apply a sub-schema manually at a known path. A root-path comment on a sub-schema is emitted above
- * the section header where that schema is attached, so dynamic entry headers and materialized
- * sub-schema headers can be documented.
+ * <p>A schema does not check values. Use {@link ValueReader} for typed reads, required keys, and
+ * unknown keys.
  *
- * <p>This type declares defaults, comments, and dynamic shape; it is not a validator. Use
- * {@link ValueReader} for typed reads, required-key checks, and unknown-key reporting.
- *
- * <p>Banners are part of canonical generation only and are never prepended to an existing document.
- * During {@link #ensureDefaults(Document)} and {@link #apply(Document, Value.Obj, ReconcilePolicy)},
- * declared field and section comments are attached whenever the corresponding value or section is
- * newly materialized; existing nodes and their comments are never replaced or retrofitted.
+ * <p>Comments are added together with the values they describe. Existing values and their comments are
+ * never given new comments, and the banner is only part of newly written files.
  */
 public final class DocSchema {
 	private final String banner;
@@ -50,10 +44,10 @@ public final class DocSchema {
 	}
 
 	/**
-	 * Returns a fresh {@link Value.Obj} populated with all declared default values in
-	 * declaration order. Mutating the returned table does not affect this schema.
+	 * Returns all declared default values in declaration order. Changing the returned object does not
+	 * change this schema.
 	 *
-	 * @return default semantic table
+	 * @return fresh copy of the default values
 	 */
 	public Value.Obj defaultTree() {
 		Value.Obj rootTable = Value.obj();
@@ -62,10 +56,9 @@ public final class DocSchema {
 	}
 
 	/**
-	 * Builds a {@link Comments} specification containing this schema's banner, section comments,
-	 * and field comments.
+	 * Returns the banner and all declared comments.
 	 *
-	 * @return immutable {@link Comments}
+	 * @return comments of this schema
 	 */
 	public Comments comments() {
 		Comments.Builder builder = Comments.builder();
@@ -75,9 +68,8 @@ public final class DocSchema {
 	}
 
 	/**
-	 * Appends all comments declared in this schema to {@code builder}, prefixed with {@code prefix}.
-	 * A root-path comment is appended only when {@code prefix} is not the document root, which is
-	 * what makes it usable as a dynamic entry header comment.
+	 * Adds all declared comments to {@code builder}, with {@code prefix} in front of their paths. The
+	 * root comment is added only when {@code prefix} is not the document root.
 	 *
 	 * @param builder destination comments builder
 	 * @param prefix path prefix (use {@link DocPath#root()} for top-level)
@@ -89,147 +81,115 @@ public final class DocSchema {
 	}
 
 	/**
-	 * Generates canonical bytes for {@link #defaultTree()} with this schema's comments.
+	 * Writes a new file with the default values and declared comments.
 	 *
-	 * @param serializer canonical format serializer
-	 * @return UTF-8 canonical bytes
+	 * @param writer write method of a format, such as {@code TomlEdit::write}
+	 * @return UTF-8 file content
 	 */
-	public byte[] canonical(CanonicalSerializer serializer) {
-		Objects.requireNonNull(serializer, "serializer");
-		Value.Obj model = defaultTree();
-		return serializer.serialize(model, commentsFor(model));
+	public byte[] write(BiFunction<Value.Obj, Comments, byte[]> writer) {
+		return write(defaultTree(), writer);
 	}
 
 	/**
-	 * Generates canonical bytes for {@code model} with this schema's comments, including
-	 * entry comments declared by {@link Builder#dynamicTable(DocPath, DocSchema)}.
+	 * Writes a new file with the values of {@code tree} and declared comments, including the comments
+	 * of dynamic sections.
 	 *
-	 * @param model root table to serialize
-	 * @param serializer canonical format serializer
-	 * @return UTF-8 canonical bytes
+	 * @param tree values to write
+	 * @param writer write method of a format, such as {@code TomlEdit::write}
+	 * @return UTF-8 file content
 	 */
-	public byte[] canonical(Value.Obj model, CanonicalSerializer serializer) {
-		Objects.requireNonNull(serializer, "serializer");
-		Objects.requireNonNull(model, "model");
-		return serializer.serialize(model, commentsFor(model));
+	public byte[] write(Value.Obj tree, BiFunction<Value.Obj, Comments, byte[]> writer) {
+		Objects.requireNonNull(tree, "tree");
+		Objects.requireNonNull(writer, "writer");
+		return writer.apply(tree, commentsFor(tree));
 	}
 
 	/**
-	 * Generates canonical text for {@link #defaultTree()} with this schema's comments.
+	 * Adds every declared setting that {@code doc} lacks, with its default value and comments. Dynamic
+	 * sections are left alone, because only {@link #apply(Document, Value.Obj)} knows their entries.
 	 *
-	 * @param serializer canonical format serializer
-	 * @return canonical text
-	 */
-	public String canonicalString(CanonicalSerializer serializer) {
-		Objects.requireNonNull(serializer, "serializer");
-		Value.Obj model = defaultTree();
-		return new String(serializer.serialize(model, commentsFor(model)), StandardCharsets.UTF_8);
-	}
-
-	/**
-	 * Generates canonical text for {@code model} with this schema's comments, including
-	 * entry comments declared by {@link Builder#dynamicTable(DocPath, DocSchema)}.
-	 *
-	 * @param model root table to serialize
-	 * @param serializer canonical format serializer
-	 * @return canonical text
-	 */
-	public String canonicalString(Value.Obj model, CanonicalSerializer serializer) {
-		Objects.requireNonNull(serializer, "serializer");
-		Objects.requireNonNull(model, "model");
-		return new String(serializer.serialize(model, commentsFor(model)), StandardCharsets.UTF_8);
-	}
-
-	/**
-	 * Materializes every declared field that is absent from {@code doc} with its default value and
-	 * declared field/section comments. Existing fields, sections, and their comments are left
-	 * untouched. Dynamic sections are only materialized by
-	 * {@link #apply(Document, Value.Obj, ReconcilePolicy)} because they need a model to define
-	 * their entries.
-	 *
-	 * @param doc target document
+	 * @param doc document to complete
 	 */
 	public void ensureDefaults(Document doc) {
 		ensureDefaults(doc, DocPath.root());
 	}
 
 	/**
-	 * Atomically materializes every declared field that is absent under {@code prefix} in {@code doc}
-	 * with its default value and declared field/section comments. Existing fields, sections, and
-	 * their comments are left untouched. Dynamic sections are not materialized by this method.
+	 * Works like {@link #ensureDefaults(Document)} for a schema that describes the section at
+	 * {@code prefix}.
 	 *
-	 * @param doc target document
-	 * @param prefix path prefix for this schema
+	 * @param doc document to complete
+	 * @param prefix path of the section, created when missing
 	 */
 	public void ensureDefaults(Document doc, DocPath prefix) {
 		Objects.requireNonNull(doc, "doc");
 		Objects.requireNonNull(prefix, "prefix");
 		doc.atomic(d -> {
-			Value currentVal = doc.tree().get(prefix);
+			Value currentVal = d.get(prefix);
 			if (currentVal != null && !(currentVal instanceof Value.Obj)) {
 				throw new EditException("ancestor is not a table: " + prefix, prefix);
 			}
 			Value.Obj currentSub = currentVal instanceof Value.Obj table ? table : null;
-			Planner plan = plan(currentSub, prefix, null, ReconcilePolicy.INSERT_ONLY);
-			d.materialize(prefix, plan.additions, plan.comments.build());
+			Planner plan = plan(currentSub, prefix, null);
+			d.merge(prefix, plan.additions, plan.comments.build());
 		});
 	}
 
 	/**
-	 * Atomically converges {@code doc} toward {@code model} and this schema:
+	 * Brings {@code doc} up to date with {@code model}:
 	 * <ul>
-	 *   <li>existing values and arrays are reconciled with {@code DocumentEditor.reconcile};</li>
-	 *   <li>missing declared fields take the model value when present, otherwise the schema default,
-	 *       with declared field and section comments on newly materialized nodes;</li>
-	 *   <li>a dynamic section is managed only when {@code model} contains its path. Entries absent
-	 *       from the model are removed under {@link ReconcilePolicy#SYNC} and preserved under
-	 *       {@link ReconcilePolicy#INSERT_ONLY}; entries present in the model receive missing model
-	 *       members and entry-schema defaults.</li>
+	 *   <li>values the document already has are changed to those in {@code model};</li>
+	 *   <li>declared settings the document lacks are added with their comments, using the value from
+	 *       {@code model} or else the default;</li>
+	 *   <li>dynamic sections that {@code model} contains end up with exactly its entries, each completed
+	 *       with the defaults of the entry schema.</li>
 	 * </ul>
 	 *
-	 * <p>Keys present only in {@code model} are not inserted outside dynamic sections; declare them
-	 * as schema fields or materialize them explicitly with {@link Document#ensure}. Extra document
-	 * keys are never removed, except stale dynamic entries under {@link ReconcilePolicy#SYNC}.
+	 * <p>Other keys of the document stay as they are. A key that only {@code model} has and that this
+	 * schema does not declare is not added.
 	 *
-	 * @param doc target document
-	 * @param model updated semantic model
-	 * @param policy reconciliation strategy
-	 * @throws EditException if {@code model} contains a cycle, exceeds the maximum nesting
-	 *                           depth, or conflicts with the document structure
+	 * @param doc document to update
+	 * @param model wanted values
+	 * @throws EditException if {@code model} contains itself, is nested too deeply, or does not fit the
+	 *                       structure of the document
 	 */
-	public void apply(Document doc, Value.Obj model, ReconcilePolicy policy) {
+	public void apply(Document doc, Value.Obj model) {
 		Objects.requireNonNull(doc, "doc");
 		Objects.requireNonNull(model, "model");
-		Objects.requireNonNull(policy, "policy");
 		ValueTrees.validateAcyclicAndDepth(model, ValueTrees.DEFAULT_MAX_DEPTH, true);
 		doc.atomic(d -> {
-			Value.Obj before = doc.tree();
-			Planner plan = plan(before, DocPath.root(), model, policy);
-			for (DocPath removal : plan.removals) {
-				d.remove(removal);
-			}
-			d.reconcile(model, policy);
-			d.materialize(DocPath.root(), plan.additions, plan.comments.build());
+			Planner plan = plan(d.tree(), DocPath.root(), model);
+			plan.removals.forEach(d::remove);
+			Value.Obj wanted = existingOnly(d.tree(), model);
+			mergeInto(wanted, plan.additions);
+			d.merge(DocPath.root(), wanted, plan.comments.build());
 		});
 	}
 
-	// ------------------------------------------------------------------ pure convergence planner
+	/** Returns the part of {@code model} whose keys {@code current} has. */
+	private static Value.Obj existingOnly(Value.Obj current, Value.Obj model) {
+		Value.Obj out = Value.obj();
+		for (Map.Entry<String, Value> entry : current.members().entrySet()) {
+			Value want = model.get(entry.getKey());
+			if (want == null) continue;
+			boolean nested = entry.getValue() instanceof Value.Obj && want instanceof Value.Obj;
+			out.put(entry.getKey(), nested ? existingOnly((Value.Obj) entry.getValue(), (Value.Obj) want) : ValueTrees.deepCopy(want));
+		}
+		return out;
+	}
 
-	private Planner plan(Value.Obj currentDoc, DocPath prefix, Value.Obj model, ReconcilePolicy policy) {
-		Planner planner = new Planner(policy);
+	// ------------------------------------------------------------------ planning additions and removals
+
+	private Planner plan(Value.Obj currentDoc, DocPath prefix, Value.Obj model) {
+		Planner planner = new Planner();
 		planner.plan(root, currentDoc, prefix, model);
 		return planner;
 	}
 
 	private static final class Planner {
-		private final ReconcilePolicy policy;
 		private final List<DocPath> removals = new ArrayList<>();
 		private final Value.Obj additions = Value.obj();
 		private final Comments.Builder comments = Comments.builder();
-
-		private Planner(ReconcilePolicy policy) {
-			this.policy = policy;
-		}
 
 		private void plan(Node root, Value.Obj currentDoc, DocPath prefix, Value.Obj model) {
 			planNode(root, currentDoc, model, prefix, additions);
@@ -319,7 +279,7 @@ public final class DocSchema {
 				DocPath childAbs, Value.Obj additions) {
 			Value.Obj modelSub = modelVal instanceof Value.Obj mt ? mt : null;
 			if (!(docVal instanceof Value.Obj docSub)) {
-				if (hasMaterializableDescendant(child, modelSub)) {
+				if (addsDescendant(child, modelSub)) {
 					throw new EditException("ancestor is not a table: " + childAbs, childAbs);
 				}
 				return;
@@ -346,7 +306,7 @@ public final class DocSchema {
 				docMap = null;
 			}
 
-			if (policy == ReconcilePolicy.SYNC && docMap != null) {
+			if (docMap != null) {
 				for (String existingKey : docMap.members().keySet()) {
 					if (!modelMap.containsKey(existingKey)) {
 						removals.add(abs.appended(existingKey));
@@ -393,22 +353,6 @@ public final class DocSchema {
 					mapAdditions.put(entryKey, entryAdditions);
 				} else if (!entryAdditions.isEmpty()) {
 					mapAdditions.put(entryKey, entryAdditions);
-				}
-			}
-
-			// Entries preserved by INSERT_ONLY still receive declared entry-schema defaults and comments.
-			if (entrySchema != null && policy != ReconcilePolicy.SYNC && docMap != null) {
-				for (Map.Entry<String, Value> existing : docMap.members().entrySet()) {
-					String existingKey = existing.getKey();
-					if (modelMap.containsKey(existingKey) || !(existing.getValue() instanceof Value.Obj existingEntry)) {
-						continue;
-					}
-					DocPath entryAbs = abs.appended(existingKey);
-					Value.Obj entryAdditions = Value.obj();
-					planNode(entrySchema.root, existingEntry, existingEntry, entryAbs, entryAdditions);
-					if (!entryAdditions.isEmpty()) {
-						mapAdditions.put(existingKey, entryAdditions);
-					}
 				}
 			}
 
@@ -461,7 +405,7 @@ public final class DocSchema {
 		}
 	}
 
-	private static boolean hasMaterializableDescendant(Node node, Value.Obj model) {
+	private static boolean addsDescendant(Node node, Value.Obj model) {
 		for (Map.Entry<String, Node> entry : node.children().entrySet()) {
 			Node child = entry.getValue();
 			Value modelVal = model == null ? null : model.get(entry.getKey());
@@ -470,7 +414,7 @@ public final class DocSchema {
 			} else if (child.defaultValue() != null) {
 				return true;
 			} else if (child.hasChildren()
-					&& hasMaterializableDescendant(child, modelVal instanceof Value.Obj mt ? mt : null)) {
+					&& addsDescendant(child, modelVal instanceof Value.Obj mt ? mt : null)) {
 				return true;
 			}
 		}
@@ -516,7 +460,7 @@ public final class DocSchema {
 		}
 	}
 
-	// ------------------------------------------------------------------ canonical comments & defaults
+	// ------------------------------------------------------------------ comments & defaults
 
 	private Comments commentsFor(Value.Obj model) {
 		Comments.Builder builder = Comments.builder();
@@ -710,10 +654,8 @@ public final class DocSchema {
 
 		/**
 		 * Declares a comment for a section header or field path without attaching a default value.
-		 * A root-path comment documents the header of a sub-schema when it is attached as a dynamic
-		 * entry or materialized at a non-root prefix; top-level document comments belong in
-		 * {@link #banner(String)}. Repeated declarations for the same path replace the earlier
-		 * comment.
+		 * The root comment of an entry schema goes above each entry; use {@link #banner(String)} for a
+		 * comment at the top of the file. Declaring a comment again replaces the earlier one.
 		 *
 		 * @param path key-only path to the table/section/field, or {@link DocPath#root()} for a
 		 *             sub-schema root comment
@@ -729,13 +671,10 @@ public final class DocSchema {
 		}
 
 		/**
-		 * Declares a dynamic map-of-tables section (for example {@code [groups.<id>]}) without an
-		 * entry schema. On {@link DocSchema#apply(Document, Value.Obj, ReconcilePolicy)}
-		 * entries present in the model are inserted, missing members of existing entries are added,
-		 * and under {@link ReconcilePolicy#SYNC} entries absent from the model are removed. A model
-		 * that does not contain this path leaves the document section untouched.
+		 * Declares a section whose keys are chosen by the user, for example {@code [groups.<name>]},
+		 * without a schema for its entries.
 		 *
-		 * @param path key-only path to the parent map table
+		 * @param path key-only path of the section that holds the entries
 		 * @return this builder
 		 */
 		public Builder dynamicTable(DocPath path) {
@@ -743,15 +682,13 @@ public final class DocSchema {
 		}
 
 		/**
-		 * Declares a dynamic map-of-tables section with an optional per-entry schema. The entry
-		 * schema supplies defaults and comments for every entry in the model; an entry's section
-		 * header uses the entry schema's root comment. Under {@link ReconcilePolicy#INSERT_ONLY},
-		 * entries absent from the model are preserved and still receive entry-schema defaults.
+		 * Declares a section whose keys are chosen by the user. The entry schema supplies the defaults
+		 * and comments of every entry, and its root comment goes above the entry itself.
 		 *
-		 * <p>A path may be registered only once, and may not overlap declared fields.
+		 * <p>A path can be registered only once and cannot overlap declared fields.
 		 *
-		 * @param path key-only path to the parent map table
-		 * @param entrySchema optional entry schema for defaults and comments, or {@code null}
+		 * @param path key-only path of the section that holds the entries
+		 * @param entrySchema schema of one entry, or {@code null}
 		 * @return this builder
 		 */
 		public Builder dynamicTable(DocPath path, DocSchema entrySchema) {

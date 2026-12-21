@@ -30,10 +30,10 @@ public final class JsonFuzzMain {
 		for (int i = 0; i < iters; i++) {
 			byte[] base = corpusBytes[rng.nextInt(corpusBytes.length)];
 			byte[] mutated = mutate(base, rng);
-			ParseResult<JsonDocument> res = JsonEdit.parseAuto(mutated);
+			ParseResult<JsonDocument> res = JsonEdit.parse(mutated);
 			if (res.isOk()) {
 				ok++;
-				if (!Arrays.equals(mutated, res.document().text())) {
+				if (!Arrays.equals(mutated, res.document().bytes())) {
 					throw new AssertionError("roundtrip mismatch at iter " + i);
 				}
 			}

@@ -7,8 +7,8 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Comment declarations for canonical generation and additive materialization: an optional
- * top-of-file banner and per-path comments for keys and containers at any depth.
+ * Comments to write together with new values: an optional banner for the top of the file, and comments
+ * for individual keys and sections by their full path.
  */
 public final class Comments {
 	/** Empty comment specification with no banner and no path comments. */

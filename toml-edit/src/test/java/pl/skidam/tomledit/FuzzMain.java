@@ -17,8 +17,8 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Byte-level mutation and random edit-sequence fuzzer for TOML 1.1.0 parsing, canonical writing,
- * and surgical CST editing (INV-1 through INV-6).
+ * Byte-level mutation and random edit-sequence fuzzer for TOML 1.1.0 parsing, writing,
+ * and editing.
  */
 public final class FuzzMain {
 	private static final Path SUITE_DIR = Path.of("src/test/resources/toml-test");
@@ -67,16 +67,16 @@ public final class FuzzMain {
 				throw new AssertionError("Byte-exact CST tiling failed at iter " + i + ": " + preview(mutated));
 			}
 
-			// Canonical round-trip check (INV-4)
+			// Write round-trip check (INV-4)
 			Value.Obj tree = doc.tree();
-			byte[] canon = TomlEdit.canonical(tree);
-			ParseResult<TomlDocument> canonParsed = TomlEdit.parse(canon);
-			if (!canonParsed.isOk()) {
-				throw new AssertionError("Canonical output failed to parse at iter " + i + ": " + canonParsed.error()
-						+ "\n" + new String(canon, StandardCharsets.UTF_8));
+			byte[] written = TomlEdit.write(tree);
+			ParseResult<TomlDocument> writtenParsed = TomlEdit.parse(written);
+			if (!writtenParsed.isOk()) {
+				throw new AssertionError("Written output failed to parse at iter " + i + ": " + writtenParsed.error()
+						+ "\n" + new String(written, StandardCharsets.UTF_8));
 			}
-			if (!tree.equals(canonParsed.document().tree())) {
-				throw new AssertionError("Canonical round-trip tree mismatch at iter " + i);
+			if (!tree.equals(writtenParsed.document().tree())) {
+				throw new AssertionError("Write round-trip tree mismatch at iter " + i);
 			}
 
 			if (parsedOk % 4 == 0) {
@@ -91,7 +91,7 @@ public final class FuzzMain {
 	private static int runEditBurst(Document doc, Random rng, int iter, long seed) {
 		int ops = 0;
 		for (int step = 0; step < 5; step++) {
-			byte[] beforeBytes = doc.text();
+			byte[] beforeBytes = doc.bytes();
 			Value.Obj beforeTree = doc.tree();
 			List<DocPath> memberPaths = new ArrayList<>();
 			List<DocPath> tablePaths = new ArrayList<>();
@@ -106,7 +106,7 @@ public final class FuzzMain {
 					case 0 -> { // set + INV-2
 						if (memberPaths.isEmpty()) continue;
 						DocPath p = memberPaths.get(rng.nextInt(memberPaths.size()));
-						Value v = randomVal(rng);
+						Value v = rng.nextBoolean() ? mutateValue(beforeTree.get(p), rng) : randomVal(rng);
 						doc.set(p, v);
 						if (!v.equals(doc.tree().get(p))) {
 							throw new AssertionError("INV-2 set value mismatch at " + p);
@@ -120,7 +120,7 @@ public final class FuzzMain {
 						String c = rng.nextBoolean() ? "fuzz note" : null;
 						doc.ensure(p, v, c);
 						if (doc.tree().get(p) == null) {
-							throw new AssertionError("INV-2 ensure did not materialize " + p);
+							throw new AssertionError("INV-2 ensure did not add " + p);
 						}
 						idempotenceCheck = () -> doc.ensure(p, v, c);
 					}
@@ -157,59 +157,71 @@ public final class FuzzMain {
 						}
 						idempotenceCheck = () -> doc.rename(from, to);
 					}
-					case 4 -> { // reconcile with real mutated model
-						Value.Obj mutatedModel = mutateModel(beforeTree, rng);
-						ReconcilePolicy policy = rng.nextBoolean() ? ReconcilePolicy.SYNC : ReconcilePolicy.INSERT_ONLY;
-						doc.reconcile(mutatedModel, policy);
-						idempotenceCheck = () -> doc.reconcile(mutatedModel, policy);
+					case 4 -> { // set the whole document, or merge into it
+						Value.Obj model = mutateModel(beforeTree, rng);
+						boolean exact = rng.nextBoolean();
+						Runnable edit = exact ? () -> doc.set(DocPath.root(), model) : () -> doc.merge(model);
+						edit.run();
+						Value.Obj expected = exact ? model : merged(beforeTree, model);
+						if (!expected.equals(doc.tree())) {
+							throw new AssertionError("INV-2 " + (exact ? "set" : "merge") + " mismatch\nwant " + expected + "\nhave " + doc.tree());
+						}
+						idempotenceCheck = edit;
 					}
-					case 5 -> { // setComment + attachedComment
+					case 5 -> { // setComment + comment
 						if (memberPaths.isEmpty()) continue;
 						DocPath p = memberPaths.get(rng.nextInt(memberPaths.size()));
 						String c = rng.nextBoolean() ? "c" + rng.nextInt(10) : null;
 						doc.setComment(p, c);
-						doc.attachedComment(p);
+						doc.comment(p);
 						idempotenceCheck = () -> doc.setComment(p, c);
 					}
-					case 6 -> { // arrayInsert (scalars and tables, including [[array-of-tables]]) + INV-2
+					case 6 -> { // insert (scalars and tables, including [[array-of-tables]]) + INV-2
 						if (arrayPaths.isEmpty()) continue;
 						DocPath p = arrayPaths.get(rng.nextInt(arrayPaths.size()));
 						Value.Arr arr = (Value.Arr) beforeTree.get(p);
 						if (arr == null) continue;
 						int idx = rng.nextInt(arr.size() + 1);
 						Value elem = rng.nextBoolean() ? Value.obj().put("k", randomScalar(rng)) : randomScalar(rng);
-						doc.arrayInsert(p, idx, elem);
+						doc.insert(p.appended(idx), elem);
 						Value.Arr afterArr = (Value.Arr) doc.tree().get(p);
 						if (afterArr == null || afterArr.size() != arr.size() + 1 || !elem.equals(afterArr.get(idx))) {
-							throw new AssertionError("INV-2 arrayInsert mismatch at " + p + "[" + idx + "]");
+							throw new AssertionError("INV-2 insert mismatch at " + p + "[" + idx + "]");
 						}
 					}
-					case 7 -> { // arrayRemove + INV-2
+					case 7 -> { // remove item + INV-2
 						if (arrayPaths.isEmpty()) continue;
 						DocPath p = arrayPaths.get(rng.nextInt(arrayPaths.size()));
 						Value.Arr arr = (Value.Arr) beforeTree.get(p);
 						if (arr == null || arr.isEmpty()) continue;
 						int idx = rng.nextInt(arr.size());
-						doc.arrayRemove(p, idx);
+						doc.remove(p.appended(idx));
 						Value.Arr afterArr = (Value.Arr) doc.tree().get(p);
 						if (afterArr == null || afterArr.size() != arr.size() - 1) {
-							throw new AssertionError("INV-2 arrayRemove size mismatch at " + p);
+							throw new AssertionError("INV-2 remove size mismatch at " + p);
 						}
 					}
-					case 8 -> { // insertMember
-						DocPath parent = tablePaths.get(rng.nextInt(tablePaths.size()));
-						String k = "ins_" + rng.nextInt(6);
-						doc.insertMember(parent, k, randomVal(rng), rng.nextBoolean() ? "ins doc" : null);
+					case 8 -> { // append, creating the list when missing + INV-2
+						DocPath p = rng.nextBoolean() || arrayPaths.isEmpty()
+								? tablePaths.get(rng.nextInt(tablePaths.size())).appended("ins_" + rng.nextInt(6))
+								: arrayPaths.get(rng.nextInt(arrayPaths.size()));
+						Value v = randomVal(rng);
+						doc.append(p, v);
+						Value.Arr list = (Value.Arr) doc.get(p);
+						if (!v.equals(list.get(list.size() - 1))) throw new AssertionError("INV-2 append mismatch at " + p);
 					}
-					default -> { // removeMember
-						if (memberPaths.isEmpty()) continue;
-						DocPath p = memberPaths.get(rng.nextInt(memberPaths.size()));
-						doc.removeMember(p);
+					default -> { // setSource, creating the key when missing + INV-2
+						DocPath p = tablePaths.get(rng.nextInt(tablePaths.size())).appended("src_" + rng.nextInt(3));
+						doc.setSource(p, "0x1_F");
+						if (!Value.integer(31).equals(doc.get(p)) || !"0x1_F".equals(doc.source(p))) {
+							throw new AssertionError("INV-2 setSource mismatch at " + p);
+						}
+						idempotenceCheck = () -> doc.setSource(p, "0x1_F");
 					}
 				}
 			} catch (EditException expected) {
 				// INV-5: failed edit must leave both bytes and semantic tree untouched
-				if (!Arrays.equals(beforeBytes, doc.text()) || !beforeTree.equals(doc.tree())) {
+				if (!Arrays.equals(beforeBytes, doc.bytes()) || !beforeTree.equals(doc.tree())) {
 					throw new AssertionError("INV-5 atomicity violated at iter " + iter + " (seed=" + seed + ")");
 				}
 				continue;
@@ -217,9 +229,9 @@ public final class FuzzMain {
 
 			// INV-3: check idempotence outside INV-5 catch so a throw on 2nd call fails clearly
 			if (idempotenceCheck != null) {
-				byte[] once = doc.text();
+				byte[] once = doc.bytes();
 				idempotenceCheck.run();
-				byte[] twice = doc.text();
+				byte[] twice = doc.bytes();
 				if (!Arrays.equals(once, twice)) {
 					throw new AssertionError("INV-3 op " + op + " not idempotent at iter " + iter + " (seed=" + seed + ")\n"
 							+ "--- BEFORE ---\n" + new String(beforeBytes, StandardCharsets.UTF_8) + "\n"
@@ -230,7 +242,7 @@ public final class FuzzMain {
 
 			ops++;
 			// INV-6: edited document must reparse cleanly to identical tree
-			byte[] after = doc.text();
+			byte[] after = doc.bytes();
 			ParseResult<TomlDocument> reparsed = TomlEdit.parse(after);
 			if (!reparsed.isOk()) {
 				throw new AssertionError("INV-6 reparse failed at iter " + iter + " (seed=" + seed + "): "
@@ -248,29 +260,32 @@ public final class FuzzMain {
 
 	private static Value.Obj mutateModel(Value.Obj tbl, Random rng) {
 		Value.Obj copy = Value.obj();
+		if (rng.nextInt(4) == 0) copy.put("new_" + rng.nextInt(3), randomVal(rng));
 		for (var e : tbl.members().entrySet()) {
-			Value v = e.getValue();
-			if (v instanceof Value.Obj sub) {
-				copy.put(e.getKey(), mutateModel(sub, rng));
-			} else if (v instanceof Value.Arr arr) {
-				Value.Arr next = Value.arr();
-				boolean aot = !arr.isEmpty() && arr.elements().stream().allMatch(el -> el instanceof Value.Obj);
-				for (Value item : arr.elements()) {
-					if (rng.nextInt(3) != 0) {
-						next.add(aot && item instanceof Value.Obj t && rng.nextBoolean() ? mutateModel(t, rng) : item);
-					}
-				}
-				if (rng.nextBoolean()) {
-					next.add(aot && rng.nextBoolean() ? Value.obj().put("k", randomScalar(rng)) : randomScalar(rng));
-				}
-				copy.put(e.getKey(), next);
-			} else if (rng.nextInt(3) == 0) {
-				copy.put(e.getKey(), randomScalar(rng));
-			} else {
-				copy.put(e.getKey(), v);
-			}
+			if (rng.nextInt(6) != 0) copy.put(e.getKey(), mutateValue(e.getValue(), rng));
 		}
 		return copy;
+	}
+
+	private static Value mutateValue(Value v, Random rng) {
+		if (v instanceof Value.Obj sub && rng.nextInt(10) != 0) return mutateModel(sub, rng);
+		if (v instanceof Value.Arr arr && rng.nextInt(10) != 0) {
+			Value.Arr next = Value.arr();
+			for (Value item : arr.elements()) {
+				if (rng.nextInt(3) != 0) next.add(rng.nextInt(3) == 0 ? mutateValue(item, rng) : item);
+				if (rng.nextInt(8) == 0) next.add(randomVal(rng));
+			}
+			if (rng.nextInt(3) == 0) next.add(randomVal(rng));
+			return next;
+		}
+		return rng.nextInt(3) == 0 ? randomVal(rng) : v;
+	}
+
+	private static Value.Obj merged(Value.Obj current, Value.Obj added) {
+		Value.Obj out = current.copy();
+		added.members().forEach((key, value) -> out.put(key,
+				current.get(key) instanceof Value.Obj have && value instanceof Value.Obj want ? merged(have, want) : value));
+		return out;
 	}
 
 	private static void collectPaths(Value.Obj tbl, DocPath base,

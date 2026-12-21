@@ -15,7 +15,8 @@ final class CstArrayEditor {
 		if (index < 0 || index > arr.items.size()) {
 			throw new EditException("array index " + index + " out of range (size " + arr.items.size() + ")", path);
 		}
-		Cst.Val newVal = Cst.parseInlineVal(value);
+		Cst.Val sibling = arr.items.isEmpty() ? null : arr.items.get(Math.min(index, arr.items.size() - 1)).value;
+		Cst.Val newVal = TomlWriter.spell(value, sibling);
 		boolean vertical = isVertical(arr);
 		byte[] nl = detectNewline(arr, docNl);
 
@@ -74,6 +75,7 @@ final class CstArrayEditor {
 			// If we removed the last item and the new last item has no trailing newline, preserve one before ']'
 			if (index == arr.items.size()) {
 				Cst.ArrayItem newLast = arr.items.get(arr.items.size() - 1);
+				if (removed.comma == null) newLast.comma = null;
 				if (!Cst.endsWithNewline(newLast.trailingSameLineTrivia) && !startsWithNewline(arr.trailingTrivia)) {
 					byte[] nl = detectNewline(arr, new byte[] {'\n'});
 					newLast.trailingSameLineTrivia.add(new Cst.Tok(Cst.TokKind.NL, nl));

@@ -1,5 +1,8 @@
 package pl.skidam.cstedit;
 
+import pl.skidam.cstedit.internal.TemporalFormat;
+import pl.skidam.cstedit.internal.ValueTrees;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -13,10 +16,10 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Format-neutral semantic value tree shared across CST document editors.
+ * A value from a config file: a string, number, boolean, date, null, array, or object.
  *
  * <p>Numeric and temporal values retain their original source literal as metadata when parsed,
- * while {@link Object#equals(Object)} and {@link Object#hashCode()} compare exact semantic values.
+ * while {@link Object#equals(Object)} and {@link Object#hashCode()} compare the values themselves.
  * Format adapters reject value kinds unsupported by their grammar (for example {@link Null} in TOML
  * or temporal values in JSON) with {@link EditException}.
  */
@@ -341,7 +344,7 @@ public sealed interface Value
 		private final String literal;
 
 		/**
-		 * Creates an integer value with decimal canonical literal metadata.
+		 * Creates an integer value spelled as a decimal number.
 		 *
 		 * @param value 64-bit integer value
 		 */
@@ -400,12 +403,12 @@ public sealed interface Value
 		private final String literal;
 
 		/**
-		 * Creates a floating-point value with canonical literal metadata.
+		 * Creates a floating-point value spelled the usual way.
 		 *
 		 * @param value double value
 		 */
 		public Float(double value) {
-			this(value, formatCanonical(value));
+			this(value, format(value));
 		}
 
 		/**
@@ -453,13 +456,13 @@ public sealed interface Value
 		}
 
 		/**
-		 * Formats a double as a canonical numeric literal ({@code nan}, {@code inf}, {@code -inf}, or
+		 * Formats a double as text ({@code nan}, {@code inf}, {@code -inf}, or
 		 * {@link Double#toString(double)}).
 		 *
 		 * @param value double value
-		 * @return canonical literal string
+		 * @return number text
 		 */
-		public static String formatCanonical(double value) {
+		public static String format(double value) {
 			if (Double.isNaN(value)) return "nan";
 			if (Double.isInfinite(value)) return value > 0 ? "inf" : "-inf";
 			return Double.toString(value);
@@ -501,7 +504,7 @@ public sealed interface Value
 		}
 	}
 
-	/** Offset date-time value (RFC 3339) with optional source literal metadata. */
+	/** Date and time with an offset, with optional source literal metadata. */
 	final class OffsetDateTimeVal implements Value {
 		private final OffsetDateTime value;
 		private final String literal;
@@ -688,7 +691,7 @@ public sealed interface Value
 		private final String literal;
 
 		/**
-		 * Creates a local time value with explicit-seconds canonical literal metadata.
+		 * Creates a local time value spelled with seconds.
 		 *
 		 * @param value non-null {@link LocalTime}
 		 */

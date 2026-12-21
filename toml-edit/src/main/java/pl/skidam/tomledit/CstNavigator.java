@@ -207,7 +207,7 @@ final class CstNavigator {
 
 	/**
 	 * An implicit table created either as a super-table of {@code [section]} headers (where
-	 * {@code dottedOwnerItems == null} and a {@code [path]} header may be materialized), or by
+	 * {@code dottedOwnerItems == null} and a {@code [path]} header may be added), or by
 	 * dotted keys inside an existing item list (where new entries must also be dotted keys in
 	 * {@code dottedOwnerItems} to avoid TOML's REDEFINED_TABLE rule).
 	 */

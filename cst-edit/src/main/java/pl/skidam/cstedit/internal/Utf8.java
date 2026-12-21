@@ -1,4 +1,8 @@
-package pl.skidam.cstedit;
+package pl.skidam.cstedit.internal;
+
+import pl.skidam.cstedit.EditException;
+import pl.skidam.cstedit.ErrorKind;
+import pl.skidam.cstedit.ParseError;
 
 import java.nio.charset.StandardCharsets;
 

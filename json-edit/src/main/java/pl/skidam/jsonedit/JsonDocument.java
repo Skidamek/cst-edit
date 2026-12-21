@@ -1,20 +1,18 @@
 package pl.skidam.jsonedit;
 
 import pl.skidam.cstedit.Comments;
-import pl.skidam.cstedit.CstDocument;
 import pl.skidam.cstedit.DocPath;
 import pl.skidam.cstedit.EditException;
 import pl.skidam.cstedit.Value;
+import pl.skidam.cstedit.internal.CstDocument;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Parsed JSON, JSONC, or JSON5 document holding a lossless concrete syntax tree.
+ * A JSON, JSONC, or JSON5 document. Create one with {@link JsonEdit}.
  *
- * <p>Edits are verified against the document's active {@link JsonDialect}, so they never emit syntax
- * the original file did not already use. Not thread-safe.
+ * <p>Edits use only syntax that {@link #dialect()} allows, so a plain JSON file stays plain JSON.
  */
 public final class JsonDocument extends CstDocument<JsonCst.Doc> {
 	private final JsonDialect dialect;
@@ -26,40 +24,12 @@ public final class JsonDocument extends CstDocument<JsonCst.Doc> {
 	}
 
 	/**
-	 * Creates a new empty strict JSON object document ({@code {}}).
+	 * Returns the syntax this document may use.
 	 *
-	 * @return empty {@link JsonDocument}
-	 */
-	public static JsonDocument empty() {
-		return empty(JsonDialect.STRICT);
-	}
-
-	/**
-	 * Creates a new empty JSON object document ({@code {}}) under {@code dialect}.
-	 *
-	 * @param dialect active dialect profile
-	 * @return empty {@link JsonDocument}
-	 */
-	public static JsonDocument empty(JsonDialect dialect) {
-		return new JsonDocument(new JsonCst.Doc(new JsonCst.Obj()), dialect, "{}".getBytes(StandardCharsets.UTF_8));
-	}
-
-	/**
-	 * Returns the active {@link JsonDialect} governing edits and verification on this document.
-	 *
-	 * @return active dialect
+	 * @return dialect it was parsed or created with
 	 */
 	public JsonDialect dialect() {
 		return dialect;
-	}
-
-	/**
-	 * Returns the semantic root {@link Value} (object, array, or scalar) derived from the CST.
-	 *
-	 * @return semantic root value
-	 */
-	public Value rootValue() {
-		return toValue(cst());
 	}
 
 	@Override
@@ -74,8 +44,8 @@ public final class JsonDocument extends CstDocument<JsonCst.Doc> {
 	}
 
 	@Override
-	public Optional<String> attachedComment(DocPath path) {
-		return JsonEditor.attachedComment(cst(), Objects.requireNonNull(path, "path"));
+	public Optional<String> comment(DocPath path) {
+		return JsonEditor.comment(cst(), Objects.requireNonNull(path, "path"));
 	}
 
 	@Override
@@ -146,6 +116,13 @@ public final class JsonDocument extends CstDocument<JsonCst.Doc> {
 			throw new EditException("this document's dialect does not allow comments", path);
 		}
 		JsonEditor.setComment(cst(), path, comment, style());
+	}
+
+	@Override
+	protected void alignItems(DocPath path, Value.Arr current, Value.Arr model) {
+		// An empty list has no layout to keep, so the new items get the one a new list would have
+		if (JsonEditor.isBlankList(cst(), path)) setAt(path, model);
+		else super.alignItems(path, current, model);
 	}
 
 	/** Style learned from the document as it was before the current transaction. */

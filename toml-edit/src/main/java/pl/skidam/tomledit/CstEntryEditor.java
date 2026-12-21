@@ -1,6 +1,7 @@
 package pl.skidam.tomledit;
 
 import pl.skidam.cstedit.*;
+import pl.skidam.cstedit.internal.Utf8;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -19,39 +20,20 @@ final class CstEntryEditor {
 	private CstEntryEditor() {}
 
 	static void set(Cst.Doc doc, DocPath path, Value value) {
-		if (path.isRoot()) throw new EditException("cannot replace root table with set()", path);
+		if (path.isRoot()) throw new EditException("cannot replace the document root", path);
 		CstNavigator.Target target = CstNavigator.requireTarget(doc, path);
-
 		if (target instanceof CstNavigator.ValueTarget vt) {
-			if (Cst.toValue(vt.value()).equals(value)) return;
-			vt.setValue(Cst.parseInlineVal(value));
-			return;
-		}
-		Value existing = Cst.toTable(doc).get(path);
-		if (value.equals(existing)) return;
-
-		if (target instanceof CstNavigator.SectionTarget st) {
-			if (value instanceof Value.Obj newTbl) {
-				CstSectionEditor.replaceSectionBody(doc, st.section(), path, newTbl);
-				return;
-			}
-			replaceMemberSubtree(doc, path, value);
-			return;
-		}
-		if (target instanceof CstNavigator.VirtualInlineTableTarget vit) {
+			vt.setValue(TomlWriter.spell(value, vt.value()));
+		} else if (target instanceof CstNavigator.VirtualInlineTableTarget vit) {
 			CstInlineTableEditor.replaceVirtualTable(vit, value);
-			return;
-		}
-		if (target instanceof CstNavigator.ArrayOfTablesTarget || target instanceof CstNavigator.VirtualTableTarget) {
+		} else {
 			replaceMemberSubtree(doc, path, value);
-			return;
 		}
-		throw new EditException("cannot set value at " + path, path);
 	}
 
 	private static void replaceMemberSubtree(Cst.Doc doc, DocPath path, Value value) {
 		String key = requireKeySegment(path.last(), path);
-		Optional<String> comment = attachedComment(doc, path);
+		Optional<String> comment = comment(doc, path);
 		removeMember(doc, path);
 		DocumentEditor.ensureAncestors(doc, path.parent());
 		insertMember(doc, path.parent(), key, value, comment.orElse(null), null);
@@ -124,7 +106,7 @@ final class CstEntryEditor {
 				DocPath relPath = new DocPath(fullPath.segments().subList(vt.dottedOwnerBase().size(), fullPath.size()));
 				insertKeyPathEntryIntoItemList(vt.dottedOwnerItems(), buildDottedKeyPath(relPath), value, preservedVal, comment, trailingNote, nl);
 			} else {
-				Cst.Section sec = CstSectionEditor.materializeSectionHeader(doc, parentPath, null, nl);
+				Cst.Section sec = CstSectionEditor.insertSectionHeader(doc, parentPath, null, nl);
 				insertKeyPathEntryIntoItemList(sec.items, buildSingleKeyPath(key), value, preservedVal, comment, trailingNote, nl);
 			}
 		}
@@ -150,7 +132,7 @@ final class CstEntryEditor {
 			CstSectionEditor.removeSubtree(doc, path);
 			return;
 		}
-		throw new EditException("removeMember addresses table members, not array elements: " + path, path);
+		throw new EditException("path does not end with a key: " + path, path);
 	}
 
 	/** Removes an entry and a blank line that only kept a comment above from being this entry's. */
@@ -163,7 +145,7 @@ final class CstEntryEditor {
 		if (belowComment && lastOfBlock) items.remove(index - 1);
 	}
 
-	static Optional<String> attachedComment(Cst.Doc doc, DocPath path) {
+	static Optional<String> comment(Cst.Doc doc, DocPath path) {
 		if (path.isRoot()) return Optional.empty();
 		CstNavigator.Target target = CstNavigator.resolve(doc, path);
 		if (target == null) return Optional.empty();
@@ -203,7 +185,7 @@ final class CstEntryEditor {
 			setLeadingComments(first.leadingComments, first.leadingWs, comment, detectSectionNewline(first, docNl));
 			return;
 		}
-		throw new EditException("setComment addresses entries or table headers: " + path, path);
+		throw new EditException("cannot set a comment on this path: " + path, path);
 	}
 
 	private static void setLeadingComments(List<Cst.TriviaLine> leadingComments, List<Cst.Tok> leadingWs, String comment, byte[] nl) {
@@ -241,10 +223,10 @@ final class CstEntryEditor {
 		List<Cst.TriviaLine> comments = comment != null ? buildCommentLines(normalizeCommentInput(comment), indent, nl) : List.of();
 		List<Cst.Tok> leadingWs = indent.length > 0 ? List.of(new Cst.Tok(Cst.TokKind.WS, indent)) : List.of();
 		List<Cst.Tok> eqTrivia = Cst.eqTrivia();
-		Cst.Val val = preservedVal != null ? preservedVal : Cst.parseInlineVal(value);
+		Cst.Val val = preservedVal != null ? preservedVal : TomlWriter.spell(value, null);
 		List<Cst.Tok> trailing = new ArrayList<>();
 		if (trailingNote != null) {
-			String cleanNote = CanonicalWriter.sanitizeCommentLine(normalizeCommentInput(trailingNote).replace('\n', ' '));
+			String cleanNote = TomlWriter.sanitizeCommentLine(normalizeCommentInput(trailingNote).replace('\n', ' '));
 			trailing.add(new Cst.Tok(Cst.TokKind.WS, new byte[] {' '}));
 			trailing.add(new Cst.Tok(Cst.TokKind.COMMENT, Utf8.encodeStrict("# " + cleanNote)));
 		}
@@ -272,7 +254,7 @@ final class CstEntryEditor {
 			if (!Cst.endsWithNewline(prevTl.tokens)) {
 				prevTl.tokens.add(new Cst.Tok(Cst.TokKind.NL, nl));
 			}
-			// Separate dangling comment with a blank line so re-parsing does not re-bind it onto this entry (INV-6)
+			// Separate dangling comment with a blank line so re-parsing does not re-bind it to this entry
 			if (prevTl.hasComment()) {
 				items.add(insertAt++, new Cst.TriviaLine(List.of(new Cst.Tok(Cst.TokKind.NL, nl))));
 			}
@@ -281,7 +263,7 @@ final class CstEntryEditor {
 	}
 
 	static Cst.KeyPath buildSingleKeyPath(String key) {
-		String spelled = CanonicalWriter.formatKey(key);
+		String spelled = TomlWriter.formatKey(key);
 		Cst.TokKind kind = spelled.startsWith("\"") ? Cst.TokKind.BASIC_STR : Cst.TokKind.BARE_KEY;
 		return new Cst.KeyPath(List.of(new Cst.Tok(kind, Utf8.encodeStrict(spelled))), List.of(key));
 	}
@@ -298,7 +280,7 @@ final class CstEntryEditor {
 		List<Cst.Tok> toks = new ArrayList<>(keys.size() * 2);
 		for (int i = 0; i < keys.size(); i++) {
 			if (i > 0) toks.add(new Cst.Tok(Cst.TokKind.PUNCT, new byte[] {'.'}));
-			String spelled = CanonicalWriter.formatKey(keys.get(i));
+			String spelled = TomlWriter.formatKey(keys.get(i));
 			Cst.TokKind kind = spelled.startsWith("\"") ? Cst.TokKind.BASIC_STR : Cst.TokKind.BARE_KEY;
 			toks.add(new Cst.Tok(kind, Utf8.encodeStrict(spelled)));
 		}
@@ -383,7 +365,7 @@ final class CstEntryEditor {
 		String[] parts = normalized.split("\n", -1);
 		List<Cst.TriviaLine> out = new ArrayList<>(parts.length);
 		for (String part : parts) {
-			String clean = CanonicalWriter.sanitizeCommentLine(part);
+			String clean = TomlWriter.sanitizeCommentLine(part);
 			List<Cst.Tok> toks = new ArrayList<>();
 			if (indent.length > 0) toks.add(new Cst.Tok(Cst.TokKind.WS, indent));
 			String line = clean.isEmpty() ? "#" : "# " + clean;

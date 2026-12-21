@@ -2,7 +2,6 @@ package pl.skidam.jsonedit;
 
 import pl.skidam.cstedit.DocPath;
 import pl.skidam.cstedit.ParseResult;
-import pl.skidam.cstedit.ReconcilePolicy;
 import pl.skidam.cstedit.Value;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -29,13 +28,13 @@ class JsonEditPropertyTest {
 		Random rng = new Random(0x5EED_42L);
 		for (int s = 0; s < SEEDS.length; s++) {
 			for (int trial = 0; trial < 20; trial++) {
-				JsonDocument doc = JsonEdit.parseAuto(SEEDS[s]).document();
+				JsonDocument doc = JsonEdit.parse(SEEDS[s]).document();
 				JsonDialect dialect = doc.dialect();
 				for (int step = 0; step < 25; step++) {
 					applyRandomOp(doc, dialect, rng);
-					byte[] bytes = doc.text();
+					byte[] bytes = doc.bytes();
 					ParseResult<JsonDocument> reparsed = JsonEdit.parse(bytes, dialect);
-					assertTrue(reparsed.isOk(), () -> "reparse failed: " + reparsed.error() + "\n" + doc.textString());
+					assertTrue(reparsed.isOk(), () -> "reparse failed: " + reparsed.error() + "\n" + doc.text());
 					assertEquals(doc.tree(), reparsed.document().tree());
 				}
 			}
@@ -55,50 +54,51 @@ class JsonEditPropertyTest {
 			case 0 -> { // set existing path + idempotence
 				if (allPaths.isEmpty()) return;
 				DocPath p = allPaths.get(rng.nextInt(allPaths.size()));
-				Value v = randomScalar(rng);
+				Value v = rng.nextInt(3) == 0 ? randomScalar(rng) : mutated(tree.get(p), rng);
 				doc.set(p, v);
-				byte[] once = doc.text();
+				assertEquals(v, doc.get(p));
+				byte[] once = doc.bytes();
 				doc.set(p, v);
-				assertArrayEquals(once, doc.text());
+				assertArrayEquals(once, doc.bytes());
 			}
-			case 1 -> { // insertMember
+			case 1 -> { // add member
 				DocPath parent = objPaths.get(rng.nextInt(objPaths.size()));
 				String key = "k" + rng.nextInt(12);
 				if (doc.has(parent.appended(key))) return;
 				String comment = dialect.comments() && rng.nextBoolean() ? "note " + rng.nextInt(5) : null;
-				doc.insertMember(parent, key, randomValue(rng, 1), comment);
+				doc.ensure(parent.appended(key), randomValue(rng, 1), comment);
 			}
 			case 2 -> { // remove member + idempotence
 				List<DocPath> keys = allPaths.stream().filter(p -> p.last() instanceof DocPath.Segment.Key).toList();
 				if (keys.isEmpty()) return;
 				DocPath target = keys.get(rng.nextInt(keys.size()));
 				doc.remove(target);
-				byte[] once = doc.text();
+				byte[] once = doc.bytes();
 				doc.remove(target);
-				assertArrayEquals(once, doc.text());
+				assertArrayEquals(once, doc.bytes());
 			}
-			case 3 -> { // arrayInsert
+			case 3 -> { // insert
 				if (arrPaths.isEmpty()) return;
 				DocPath arrPath = arrPaths.get(rng.nextInt(arrPaths.size()));
 				Value.Arr arr = (Value.Arr) tree.get(arrPath);
 				if (arr == null) return;
-				doc.arrayInsert(arrPath, rng.nextInt(arr.size() + 1), randomScalar(rng));
+				doc.insert(arrPath.appended(rng.nextInt(arr.size() + 1)), randomScalar(rng));
 			}
-			case 4 -> { // arrayRemove
+			case 4 -> { // remove item
 				if (arrPaths.isEmpty()) return;
 				DocPath arrPath = arrPaths.get(rng.nextInt(arrPaths.size()));
 				Value.Arr arr = (Value.Arr) tree.get(arrPath);
 				if (arr == null || arr.isEmpty()) return;
-				doc.arrayRemove(arrPath, rng.nextInt(arr.size()));
+				doc.remove(arrPath.appended(rng.nextInt(arr.size())));
 			}
 			case 5 -> { // ensure + idempotence
 				DocPath parent = objPaths.get(rng.nextInt(objPaths.size()));
 				DocPath target = parent.appended("e" + rng.nextInt(8));
 				Value v = randomScalar(rng);
 				doc.ensure(target, v, dialect.comments() ? "ensured" : null);
-				byte[] once = doc.text();
+				byte[] once = doc.bytes();
 				doc.ensure(target, v, dialect.comments() ? "ensured" : null);
-				assertArrayEquals(once, doc.text());
+				assertArrayEquals(once, doc.bytes());
 			}
 			case 6 -> { // rename within parent
 				List<DocPath> keys = allPaths.stream().filter(p -> p.last() instanceof DocPath.Segment.Key).toList();
@@ -108,19 +108,10 @@ class JsonEditPropertyTest {
 				if (from.equals(to)) return;
 				doc.rename(from, to);
 			}
-			default -> { // reconcile
-				Value.Obj next = tree.copy();
-				for (String key : next.members().keySet().stream().toList()) {
-					if (next.get(key) instanceof Value.Arr arr && rng.nextBoolean()) {
-						Value.Arr updated = Value.arr();
-						for (Value e : arr.elements()) {
-							if (rng.nextInt(3) != 0) updated.add(e);
-						}
-						if (rng.nextBoolean()) updated.add(randomScalar(rng));
-						next.put(key, updated);
-					}
-				}
-				doc.reconcile(next, rng.nextBoolean() ? ReconcilePolicy.SYNC : ReconcilePolicy.INSERT_ONLY);
+			default -> { // set the whole document
+				Value next = mutated(tree, rng);
+				doc.set(DocPath.root(), next);
+				assertEquals(next, doc.tree());
 			}
 		}
 	}
@@ -144,6 +135,26 @@ class JsonEditPropertyTest {
 				collectPaths(p, arr.get(i), all, objs, arrs);
 			}
 		}
+	}
+
+	private static Value mutated(Value value, Random rng) {
+		if (value instanceof Value.Obj obj) {
+			Value.Obj out = Value.obj();
+			obj.members().forEach((key, member) -> {
+				if (rng.nextInt(6) != 0) out.put(key, mutated(member, rng));
+			});
+			if (rng.nextInt(3) == 0) out.put("m" + rng.nextInt(6), randomValue(rng, 1));
+			return out;
+		}
+		if (value instanceof Value.Arr arr) {
+			Value.Arr out = Value.arr();
+			for (Value item : arr.elements()) {
+				if (rng.nextInt(4) != 0) out.add(mutated(item, rng));
+				if (rng.nextInt(6) == 0) out.add(rng.nextBoolean() ? randomScalar(rng) : Value.obj().put("id", randomScalar(rng)));
+			}
+			return out;
+		}
+		return rng.nextInt(3) == 0 ? randomScalar(rng) : value;
 	}
 
 	private static Value randomValue(Random rng, int depth) {

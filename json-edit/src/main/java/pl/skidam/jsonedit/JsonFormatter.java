@@ -3,16 +3,16 @@ package pl.skidam.jsonedit;
 import pl.skidam.cstedit.Comments;
 import pl.skidam.cstedit.DocPath;
 import pl.skidam.cstedit.EditException;
-import pl.skidam.cstedit.Utf8;
 import pl.skidam.cstedit.Value;
-import pl.skidam.cstedit.ValueTrees;
+import pl.skidam.cstedit.internal.Utf8;
+import pl.skidam.cstedit.internal.ValueTrees;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Objects;
 
 /**
- * Dialect-aware value, key, and canonical JSON/JSONC/JSON5 formatting.
+ * Spells values and keys, and writes whole new files.
  *
  * <p>Guarantees that emitted syntax never exceeds the active {@link JsonDialect}.
  */
@@ -88,10 +88,14 @@ final class JsonFormatter {
 		return sb.toString();
 	}
 
+	static JsonCst.Scalar string(Value.Str value, char quote) {
+		return new JsonCst.Scalar(formatString(value.value(), quote).getBytes(StandardCharsets.UTF_8), value);
+	}
+
 	static JsonCst.Val toCstVal(Value value, JsonStyle style, JsonDialect dialect, int depth, Comments comments, DocPath path) {
 		if (value instanceof Value.Str s) {
 			char quote = (dialect.singleQuotedStrings() && style.quoteChar == '\'') ? '\'' : '"';
-			return new JsonCst.Scalar(formatString(s.value(), quote).getBytes(StandardCharsets.UTF_8), s);
+			return string(s, quote);
 		}
 		if (value instanceof Value.Int i) {
 			return new JsonCst.Scalar(Long.toString(i.value()).getBytes(StandardCharsets.UTF_8), i);
@@ -184,7 +188,7 @@ final class JsonFormatter {
 		throw new EditException("JSON does not support value type: " + value.getClass().getSimpleName());
 	}
 
-	static byte[] writeCanonical(Value.Obj root, Comments comments, JsonDialect dialect) {
+	static byte[] write(Value.Obj root, Comments comments, JsonDialect dialect) {
 		Objects.requireNonNull(root, "root");
 		Objects.requireNonNull(comments, "comments");
 		Objects.requireNonNull(dialect, "dialect");

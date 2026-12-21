@@ -1,6 +1,8 @@
 package pl.skidam.tomledit;
 
 import pl.skidam.cstedit.*;
+import pl.skidam.cstedit.internal.ParseFailure;
+import pl.skidam.cstedit.internal.Utf8;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -391,7 +393,7 @@ final class TomlLexer {
 			}
 			nextCodePoint();
 		}
-		// Special case: RFC 3339 datetime with a single space separator: YYYY-MM-DD HH:MM...
+		// Special case: datetime with a single space separator: YYYY-MM-DD HH:MM...
 		int firstEnd = pos;
 		if (firstEnd - startPos == 10 && TomlScalarParser.looksLikeDate(b, startPos) && peek() == ' ' && peek(1) >= '0' && peek(1) <= '9') {
 			advanceAscii(); // space

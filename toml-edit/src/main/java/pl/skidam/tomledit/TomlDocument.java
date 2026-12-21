@@ -1,30 +1,18 @@
 package pl.skidam.tomledit;
 
 import pl.skidam.cstedit.*;
+import pl.skidam.cstedit.internal.CstDocument;
+import pl.skidam.cstedit.internal.ParseFailure;
+import pl.skidam.cstedit.internal.ValueTrees;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.Optional;
 
-/**
- * Parsed TOML 1.1.0 document holding the lossless concrete syntax tree.
- *
- * <p>Array operations also work on {@code [[array-of-tables]]}. A comment given for a member of a
- * single-line inline table is omitted, which keeps the output readable for TOML 1.0.0 parsers. Not
- * thread-safe.
- */
+/** A TOML document. Create one with {@link TomlEdit}. */
 public final class TomlDocument extends CstDocument<Cst.Doc> {
 	TomlDocument(Cst.Doc cst, byte[] text) {
 		super(cst, text);
-	}
-
-	/**
-	 * Creates a new empty TOML document.
-	 *
-	 * @return empty {@link TomlDocument}
-	 */
-	public static TomlDocument empty() {
-		return new TomlDocument(new Cst.Doc(), new byte[0]);
 	}
 
 	@Override
@@ -36,12 +24,12 @@ public final class TomlDocument extends CstDocument<Cst.Doc> {
 	public String source(DocPath path) {
 		CstNavigator.Target target = CstNavigator.requireTarget(cst(), Objects.requireNonNull(path, "path"));
 		return target instanceof CstNavigator.ValueTarget node
-				? Cst.render(node.value()) : CanonicalWriter.formatInline(valueAt(path));
+				? Cst.render(node.value()) : TomlWriter.formatInline(valueAt(path));
 	}
 
 	@Override
-	public Optional<String> attachedComment(DocPath path) {
-		return CstEntryEditor.attachedComment(cst(), Objects.requireNonNull(path, "path"));
+	public Optional<String> comment(DocPath path) {
+		return CstEntryEditor.comment(cst(), Objects.requireNonNull(path, "path"));
 	}
 
 	@Override
@@ -97,7 +85,7 @@ public final class TomlDocument extends CstDocument<Cst.Doc> {
 		if (CstNavigator.requireTarget(cst(), path) instanceof CstNavigator.ValueTarget node) {
 			node.setValue(value);
 		} else {
-			CstEntryEditor.set(cst(), path, Cst.toValue(value));
+			write(path, Cst.toValue(value));
 		}
 	}
 
@@ -139,21 +127,6 @@ public final class TomlDocument extends CstDocument<Cst.Doc> {
 	@Override
 	protected void setCommentAt(DocPath path, String comment) {
 		CstEntryEditor.setComment(cst(), path, comment);
-	}
-
-	@Override
-	protected void reconcileArray(DocPath path, Value.Arr current, Value.Arr model, ReconcilePolicy policy) {
-		if (CstNavigator.requireTarget(cst(), path) instanceof CstNavigator.ArrayOfTablesTarget) {
-			CstSectionEditor.reconcileArrayOfTables(cst(), path, current, model, policy,
-					(table, have, want) -> reconcileMembers(table, have, want, policy));
-		} else {
-			super.reconcileArray(path, current, model, policy);
-		}
-	}
-
-	@Override
-	protected void addMissing(DocPath prefix, Value.Obj additions, Comments comments) {
-		DocumentEditor.materialize(cst(), prefix, additions, comments);
 	}
 
 	@Override

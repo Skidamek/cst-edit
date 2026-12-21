@@ -2,7 +2,7 @@ package pl.skidam.cstedit;
 
 /**
  * Thrown on invalid API arguments, unsupported value types, or invalid paths during document
- * editing or canonical serialization.
+ * editing or writing.
  */
 public final class EditException extends CstException {
 	private static final long serialVersionUID = 1L;

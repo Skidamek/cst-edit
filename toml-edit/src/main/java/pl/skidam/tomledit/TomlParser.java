@@ -1,6 +1,8 @@
 package pl.skidam.tomledit;
 
 import pl.skidam.cstedit.*;
+import pl.skidam.cstedit.internal.ParseFailure;
+import pl.skidam.cstedit.internal.Utf8;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;

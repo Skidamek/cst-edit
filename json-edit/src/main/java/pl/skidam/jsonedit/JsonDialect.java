@@ -1,13 +1,10 @@
 package pl.skidam.jsonedit;
 
 /**
- * Capability profile governing which JSON / JSONC / JSON5 syntax features a parser accepts and a
- * lossless editor may emit.
+ * The syntax a JSON document may use, both when it is parsed and when it is edited.
  *
- * <p>Standard presets are {@link #STRICT} (RFC 8259), {@link #JSONC} (comments and trailing commas),
- * and {@link #JSON5} (full JSON5 specification). {@link JsonEdit#parseAuto(byte[])} detects the
- * minimal dialect required by an input document so strict JSON stays strict and JSONC/JSON5 files
- * retain their native syntax.
+ * <p>{@link #STRICT}, {@link #JSONC}, and {@link #JSON5} cover the usual cases.
+ * {@link JsonEdit#parse(byte[])} allows exactly the syntax it finds in a file.
  *
  * @param comments allow {@code //} line comments and {@code /* ... *\/} block comments
  * @param trailingCommas allow a trailing comma after the last object member or array element
@@ -26,15 +23,15 @@ public record JsonDialect(
 		boolean extendedNumbers,
 		boolean json5Whitespace) {
 
-	/** Strict RFC 8259 JSON. */
+	/** Plain JSON. */
 	public static final JsonDialect STRICT =
 			new JsonDialect(false, false, false, false, false, false, false);
 
-	/** JSON with Comments and trailing commas (JSONC). */
+	/** JSON with comments and trailing commas. */
 	public static final JsonDialect JSONC =
 			new JsonDialect(true, true, false, false, false, false, false);
 
-	/** Full JSON5 specification. */
+	/** JSON5. */
 	public static final JsonDialect JSON5 =
 			new JsonDialect(true, true, true, true, true, true, true);
 

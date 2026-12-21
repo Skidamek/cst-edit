@@ -30,7 +30,7 @@ class IniDocumentTest {
 	private static IniDocument doc(String text) {
 		ParseResult<IniDocument> result = IniEdit.parse(text);
 		assertTrue(result.isOk(), () -> result.error().toString());
-		assertEquals(text, result.document().textString());
+		assertEquals(text, result.document().text());
 		return result.document();
 	}
 
@@ -41,7 +41,7 @@ class IniDocumentTest {
 		assertEquals("[\"vanilla\",\"file/Base=Pack.zip\"]", doc.source(DocPath.of("resourcePacks")));
 
 		doc.set(DocPath.of("autoJump"), Value.bool(true));
-		doc.ensure(DocPath.of("fov"), Value.floating(0.5), null);
+		doc.ensure(DocPath.of("fov"), Value.floating(0.5));
 		doc.remove(DocPath.of("version"));
 		assertEquals("""
 				autoJump:true
@@ -49,7 +49,7 @@ class IniDocumentTest {
 				resourcePacks:["vanilla","file/Base=Pack.zip"]
 				key_key.attack:key.mouse.left
 				fov:0.5
-				""", doc.textString());
+				""", doc.text());
 	}
 
 	@Test
@@ -58,7 +58,7 @@ class IniDocumentTest {
 		assertEquals('=', doc.separator());
 		assertEquals(Value.obj().put("motd", Value.str("Join: now")).put("server-ip", Value.str("")).put("server-port", Value.str("25565")), doc.tree());
 		doc.set(DocPath.of("server-ip"), Value.str("0.0.0.0"));
-		assertTrue(doc.textString().contains("server-ip=0.0.0.0\n"));
+		assertTrue(doc.text().contains("server-ip=0.0.0.0\n"));
 	}
 
 	@Test
@@ -72,21 +72,21 @@ class IniDocumentTest {
 	void sameKeyInTwoSectionsStaysApart() {
 		IniDocument doc = doc("[audio]\r\nenabled = true\r\n\r\n; chat\r\n[chat]\r\nenabled = true\n");
 		doc.set(DocPath.of("chat", "enabled"), Value.bool(false));
-		doc.insertMember(DocPath.of("audio"), "volume", Value.integer(80), "percent");
-		doc.insertMember(DocPath.root(), "locale", Value.str("en"), null);
+		doc.ensure(DocPath.of("audio", "volume"), Value.integer(80), "percent");
+		doc.ensure(DocPath.of("locale"), Value.str("en"));
 		assertEquals("locale = en\r\n[audio]\r\nenabled = true\r\n; percent\r\nvolume = 80\r\n\r\n; chat\r\n[chat]\r\nenabled = false\n",
-				doc.textString());
+				doc.text());
 		doc.remove(DocPath.of("chat"));
-		assertEquals("locale = en\r\n[audio]\r\nenabled = true\r\n; percent\r\nvolume = 80\r\n", doc.textString());
+		assertEquals("locale = en\r\n[audio]\r\nenabled = true\r\n; percent\r\nvolume = 80\r\n", doc.text());
 	}
 
 	@Test
 	void addsSectionsAndKeepsAMissingFinalNewline() {
 		IniDocument doc = doc("a = 1");
-		doc.materialize(DocPath.root(), Value.obj().put("video", Value.obj().put("vsync", Value.bool(true))), Comments.NONE);
-		assertEquals("a = 1\n\n[video]\nvsync = true", doc.textString());
+		doc.set(DocPath.of("video", "vsync"), Value.bool(true));
+		assertEquals("a = 1\n\n[video]\nvsync = true", doc.text());
 		doc.rename(DocPath.of("a"), DocPath.of("video", "b"));
-		assertEquals("\n[video]\nvsync = true\nb = 1", doc.textString());
+		assertEquals("\n[video]\nvsync = true\nb = 1", doc.text());
 	}
 
 	@Test
@@ -95,9 +95,9 @@ class IniDocumentTest {
 		for (String src : List.of("a=1\n", "a=1", "a=1\n\n", "[x]\na=1\n", "[x]\r\na=1\r\n\r\n", commentsOnly, commentsOnly + "\n", "\n[x]\na=1\n", "")) {
 			for (DocPath added : List.of(DocPath.of("video", "vsync"), DocPath.of("vsync"))) {
 				IniDocument doc = doc(src);
-				doc.ensure(added, Value.bool(true), null);
+				doc.ensure(added, Value.bool(true));
 				doc.remove(DocPath.of(((DocPath.Segment.Key) added.segments().get(0)).name()));
-				assertEquals(src, doc.textString());
+				assertEquals(src, doc.text());
 			}
 		}
 	}
@@ -105,11 +105,11 @@ class IniDocumentTest {
 	@Test
 	void commentsAttachToTheLineBelow() {
 		IniDocument doc = doc("! banner\n\n! one\n! two\nkey=1\n");
-		assertEquals(Optional.of("one\ntwo"), doc.attachedComment(DocPath.of("key")));
+		assertEquals(Optional.of("one\ntwo"), doc.comment(DocPath.of("key")));
 		doc.setComment(DocPath.of("key"), "new");
-		assertEquals("! banner\n\n! new\nkey=1\n", doc.textString());
+		assertEquals("! banner\n\n! new\nkey=1\n", doc.text());
 		doc.setComment(DocPath.of("key"), null);
-		assertEquals("! banner\n\nkey=1\n", doc.textString());
+		assertEquals("! banner\n\nkey=1\n", doc.text());
 	}
 
 	@Test
@@ -118,12 +118,15 @@ class IniDocumentTest {
 		List<Runnable> edits = List.of(
 				() -> doc.set(DocPath.of("a"), Value.str("1\nc=3")),
 				() -> doc.set(DocPath.of("a"), Value.str(" padded")),
-				() -> doc.insertMember(DocPath.root(), "#c", Value.str("x"), null),
-				() -> doc.insertMember(DocPath.root(), "c=d", Value.str("x"), null),
+				() -> doc.ensure(DocPath.of("#c"), Value.str("x")),
+				() -> doc.ensure(DocPath.of("c=d"), Value.str("x")),
 				() -> doc.set(DocPath.of("a"), Value.arr(Value.str("x"))),
-				() -> doc.insertMember(DocPath.root(), "s", Value.obj().put("t", Value.obj()), null));
+				() -> doc.append(DocPath.of("list"), Value.str("x")),
+				() -> doc.set(DocPath.of("a", "b"), Value.str("x")),
+				() -> doc.set(DocPath.of("s", "t", "u"), Value.str("x")),
+				() -> doc.ensure(DocPath.of("s"), Value.obj().put("t", Value.obj())));
 		edits.forEach(edit -> assertThrows(EditException.class, edit::run));
-		assertEquals("a=1\nb=2\n", doc.textString());
+		assertEquals("a=1\nb=2\n", doc.text());
 	}
 
 	@Test
@@ -157,5 +160,23 @@ class IniDocumentTest {
 	@Test
 	void randomEditsMatchAModelAndTouchOnlyTheirLines() {
 		IniFuzzMain.run(0x5EED, 20_000);
+	}
+
+	@Test
+	void setOnASectionKeepsCommentsOfWhatStays() {
+		IniDocument doc = doc("[audio]\n; loudness\nvolume = 80\nmuted = false\n\n[chat]\non = 1\n");
+		doc.set(DocPath.of("audio"), Value.obj().put("volume", Value.integer(50)).put("device", Value.str("hdmi")));
+		assertEquals("[audio]\n; loudness\nvolume = 50\ndevice = hdmi\n\n[chat]\non = 1\n", doc.text());
+	}
+
+	@Test
+	void writesNewFiles() {
+		Value.Obj tree = Value.obj()
+				.put("video", Value.obj().put("vsync", Value.bool(true)))
+				.put("motd", Value.str("hi"));
+		Comments comments = Comments.builder().banner("My mod\nSettings").put(DocPath.of("video"), "screen").put(DocPath.of("motd"), "greeting").build();
+		String text = new String(IniEdit.write(tree, comments), StandardCharsets.UTF_8);
+		assertEquals("# My mod\n# Settings\n\n# greeting\nmotd=hi\n\n# screen\n[video]\nvsync=true\n", text);
+		assertEquals("a:1\n", new String(IniEdit.write(Value.obj().put("a", Value.integer(1)), Comments.NONE, ':'), StandardCharsets.UTF_8));
 	}
 }

@@ -18,7 +18,7 @@ import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
-class CanonicalWriterTest {
+class TomlWriterTest {
 
 	@Test
 	void automodpackServerShapeIsCleanAndRoundTrips() {
@@ -48,7 +48,7 @@ class CanonicalWriterTest {
 				.put(DocPath.of("modpack", "General", "main", "from-server"), "extra paths from the server root")
 				.build();
 
-		byte[] bytes = TomlEdit.canonical(root, comments);
+		byte[] bytes = TomlEdit.write(root, comments);
 		String text = new String(bytes, StandardCharsets.UTF_8);
 
 		// Root keys emitted before [modpack], even though modpack was inserted earlier
@@ -66,7 +66,7 @@ class CanonicalWriterTest {
 		assertEquals(root, parsed.document().tree());
 
 		// Stability: canonical(parse(canonical(t))) == canonical(t)
-		byte[] again = TomlEdit.canonical(parsed.document().tree(), comments);
+		byte[] again = TomlEdit.write(parsed.document().tree(), comments);
 		assertArrayEquals(bytes, again);
 	}
 
@@ -78,7 +78,7 @@ class CanonicalWriterTest {
 				.put("odt", Value.offsetDateTime(OffsetDateTime.of(2025, 12, 18, 14, 15, 0, 0, ZoneOffset.UTC)))
 				.put("d", Value.localDate(LocalDate.of(2025, 12, 18)));
 
-		String text = new String(TomlEdit.canonical(root), StandardCharsets.UTF_8);
+		String text = new String(TomlEdit.write(root), StandardCharsets.UTF_8);
 		assertTrue(text.contains("t = 14:15:00\n"), text);
 		assertTrue(text.contains("dt = 2025-12-18T14:15:00\n"), text);
 		assertTrue(text.contains("odt = 2025-12-18T14:15:00Z\n"), text);
@@ -90,20 +90,20 @@ class CanonicalWriterTest {
 	void rejectsCyclicTablesArraysSurrogatesAndUnrepresentableTemporals() {
 		Value.Obj self = Value.obj();
 		self.put("loop", self);
-		assertThrows(EditException.class, () -> TomlEdit.canonical(self));
+		assertThrows(EditException.class, () -> TomlEdit.write(self));
 
 		Value.Arr arr = Value.arr();
 		arr.add(arr);
 		Value.Obj root = Value.obj().put("a", arr);
-		assertThrows(EditException.class, () -> TomlEdit.canonical(root));
+		assertThrows(EditException.class, () -> TomlEdit.write(root));
 
 		Value.Obj badSurrogate = Value.obj().put("s", Value.str("a\uD800b"));
-		assertThrows(EditException.class, () -> TomlEdit.canonical(badSurrogate));
-		assertThrows(EditException.class, () -> TomlEdit.canonicalString(badSurrogate));
+		assertThrows(EditException.class, () -> TomlEdit.write(badSurrogate));
+		assertThrows(EditException.class, () -> TomlEdit.write(badSurrogate));
 
 		Value.Obj ok = Value.obj().put("k", Value.integer(1));
-		assertEquals("k = 1\n", TomlEdit.canonicalString(ok));
-		assertEquals("# doc\nk = 1\n", TomlEdit.canonicalString(ok, Comments.builder().put(DocPath.of("k"), "doc").build()));
+		assertEquals("k = 1\n", new String(TomlEdit.write(ok), StandardCharsets.UTF_8));
+		assertEquals("# doc\nk = 1\n", new String(TomlEdit.write(ok, Comments.builder().put(DocPath.of("k"), "doc").build()), StandardCharsets.UTF_8));
 
 		assertThrows(EditException.class, () -> Value.localDate(LocalDate.of(12345, 1, 1)));
 		assertThrows(EditException.class, () -> Value.localDate(LocalDate.of(12345, 1, 1), "12345-01-01"));
@@ -122,7 +122,7 @@ class CanonicalWriterTest {
 				.put(DocPath.of("groups"), "Each group maps 1:1 to host-modpack/<id>/.")
 				.build();
 
-		byte[] bytes = TomlEdit.canonical(root, comments);
+		byte[] bytes = TomlEdit.write(root, comments);
 		String text = new String(bytes, StandardCharsets.UTF_8);
 
 		assertFalse(text.contains("[groups]\n"), "a comment alone must not force an empty header:\n" + text);
@@ -131,7 +131,7 @@ class CanonicalWriterTest {
 		ParseResult<TomlDocument> parsed = TomlEdit.parse(bytes);
 		assertTrue(parsed.isOk(), () -> parsed.error().toString());
 		assertEquals(root, parsed.document().tree());
-		assertArrayEquals(bytes, TomlEdit.canonical(parsed.document().tree(), comments));
+		assertArrayEquals(bytes, TomlEdit.write(parsed.document().tree(), comments));
 	}
 
 	@Test
@@ -145,7 +145,7 @@ class CanonicalWriterTest {
 				.put(DocPath.of("a", "b"), "b doc")
 				.build();
 
-		String text = new String(TomlEdit.canonical(root, comments), StandardCharsets.UTF_8);
+		String text = new String(TomlEdit.write(root, comments), StandardCharsets.UTF_8);
 
 		assertEquals("# a doc\n# b doc\n[[a.b.items]]\nx = 1\n", text);
 	}
@@ -156,7 +156,7 @@ class CanonicalWriterTest {
 				.put("first", Value.obj().put("a", Value.integer(1)))
 				.put("items", Value.arr(Value.obj().put("x", Value.integer(2))))
 				.put("last", Value.obj().put("b", Value.integer(3)));
-		String text = new String(TomlEdit.canonical(root), StandardCharsets.UTF_8);
+		String text = new String(TomlEdit.write(root), StandardCharsets.UTF_8);
 		int iFirst = text.indexOf("[first]");
 		int iItems = text.indexOf("[[items]]");
 		int iLast = text.indexOf("[last]");
@@ -168,7 +168,7 @@ class CanonicalWriterTest {
 		Value.Obj root = Value.obj()
 				.put("x", Value.floating(1.5, "not_valid_toml"))
 				.put("n", Value.integer(42, "bad_literal"));
-		byte[] bytes = TomlEdit.canonical(root);
+		byte[] bytes = TomlEdit.write(root);
 		ParseResult<TomlDocument> parsed = TomlEdit.parse(bytes);
 		assertTrue(parsed.isOk(), () -> parsed.error().toString());
 		assertEquals(root, parsed.document().tree());
@@ -180,11 +180,11 @@ class CanonicalWriterTest {
 		for (int i = 0; i < 200; i++) {
 			int iter = i;
 			Value.Obj tree = randomTable(rng, 0);
-			byte[] once = TomlEdit.canonical(tree);
+			byte[] once = TomlEdit.write(tree);
 			ParseResult<TomlDocument> parsed = TomlEdit.parse(once);
 			assertTrue(parsed.isOk(), () -> "seed iter " + iter + " failed: " + parsed.error() + "\n" + new String(once, StandardCharsets.UTF_8));
 			assertEquals(tree, parsed.document().tree(), () -> "seed iter " + iter + " tree mismatch:\n" + new String(once, StandardCharsets.UTF_8));
-			byte[] twice = TomlEdit.canonical(parsed.document().tree());
+			byte[] twice = TomlEdit.write(parsed.document().tree());
 			assertArrayEquals(once, twice, () -> "seed iter " + iter + " not stable");
 		}
 	}

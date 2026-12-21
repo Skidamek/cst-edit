@@ -1,75 +1,65 @@
 package pl.skidam.tomledit;
 
-import pl.skidam.cstedit.*;
+import pl.skidam.cstedit.Comments;
+import pl.skidam.cstedit.ParseResult;
+import pl.skidam.cstedit.Value;
+import pl.skidam.cstedit.internal.Parsing;
 
-import java.util.Objects;
-
-/** Public entry point for parsing and canonical TOML writing. */
+/** Reads and writes TOML 1.1 files. */
 public final class TomlEdit {
 	private TomlEdit() {}
 
 	/**
-	 * Parses a UTF-8 TOML 1.1.0 document. Fail-fast; returns either a {@link TomlDocument} or a {@link ParseError}.
+	 * Parses a TOML file.
 	 *
-	 * @param bytes raw UTF-8 TOML bytes
-	 * @return a {@link TomlDocument} on success or a positioned {@link ParseError} on syntax/UTF-8 failure
+	 * @param bytes UTF-8 file content
+	 * @return the document, or the position and reason of the first error
 	 */
 	public static ParseResult<TomlDocument> parse(byte[] bytes) {
-		Objects.requireNonNull(bytes, "bytes");
-		byte[] owned = bytes.clone();
-		return ParseResult.of(() -> new TomlDocument(TomlParser.parse(owned), owned));
+		return Parsing.bytes(bytes, TomlEdit::document);
 	}
 
 	/**
-	 * Parses a TOML 1.1.0 document from a Java {@link String}. Rejects unpaired UTF-16 surrogates as
-	 * {@link ErrorKind#INVALID_UTF8} rather than silently replacing them.
+	 * Parses TOML text.
 	 *
-	 * @param text TOML source text
-	 * @return a {@link TomlDocument} on success or a positioned {@link ParseError} on syntax/UTF-8 failure
+	 * @param text TOML text
+	 * @return the document, or the position and reason of the first error
 	 */
 	public static ParseResult<TomlDocument> parse(String text) {
-		return ParseResult.ofText(text, TomlEdit::parse);
+		return Parsing.text(text, TomlEdit::document);
+	}
+
+	private static TomlDocument document(byte[] bytes) {
+		return new TomlDocument(TomlParser.parse(bytes), bytes);
 	}
 
 	/**
-	 * Canonical TOML serialization (1.0.0-compatible subset, UTF-8, no BOM, LF).
+	 * Creates an empty document.
 	 *
-	 * @param root root table to serialize
-	 * @return UTF-8 canonical TOML bytes
+	 * @return document without any keys
 	 */
-	public static byte[] canonical(Value.Obj root) {
-		return CanonicalWriter.write(root, Comments.NONE);
+	public static TomlDocument empty() {
+		return document(new byte[0]);
 	}
 
 	/**
-	 * Canonical TOML serialization with banner and per-path comments at any depth.
+	 * Writes a new TOML file.
 	 *
-	 * @param root root table to serialize
-	 * @param comments banner and per-path comment declarations
-	 * @return UTF-8 canonical TOML bytes
+	 * @param tree values to write
+	 * @return UTF-8 file content that TOML 1.0 parsers can read too
 	 */
-	public static byte[] canonical(Value.Obj root, Comments comments) {
-		return CanonicalWriter.write(root, comments);
+	public static byte[] write(Value.Obj tree) {
+		return write(tree, Comments.NONE);
 	}
 
 	/**
-	 * Canonical TOML serialization as a {@link String} (1.0.0-compatible subset, LF).
+	 * Writes a new TOML file with comments.
 	 *
-	 * @param root root table to serialize
-	 * @return canonical TOML text
+	 * @param tree values to write
+	 * @param comments banner and comments to write along
+	 * @return UTF-8 file content that TOML 1.0 parsers can read too
 	 */
-	public static String canonicalString(Value.Obj root) {
-		return CanonicalWriter.writeString(root, Comments.NONE);
-	}
-
-	/**
-	 * Canonical TOML serialization as a {@link String} with banner and per-path comments at any depth.
-	 *
-	 * @param root root table to serialize
-	 * @param comments banner and per-path comment declarations
-	 * @return canonical TOML text
-	 */
-	public static String canonicalString(Value.Obj root, Comments comments) {
-		return CanonicalWriter.writeString(root, comments);
+	public static byte[] write(Value.Obj tree, Comments comments) {
+		return TomlWriter.write(tree, comments);
 	}
 }

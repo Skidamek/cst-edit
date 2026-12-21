@@ -4,24 +4,23 @@ import pl.skidam.cstedit.*;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
-class MaterializeTest {
+class MergeTest {
 
 	private static TomlDocument doc(String src) {
 		return TomlEdit.parse(src.getBytes(StandardCharsets.UTF_8)).document();
 	}
 
 	private static String text(Document doc) {
-		return new String(doc.text(), StandardCharsets.UTF_8);
+		return doc.text();
 	}
 
 	@Test
-	void materializesOnlyMissingMembersAndDocumentsInsertedSubtrees() {
+	void updatesAndAddsMembersAndCommentsOnlyWhatItAdds() {
 		TomlDocument doc = doc("[a]\nx = 1 # keep\n");
 		Value.Obj additions = Value.obj()
 				.put("x", Value.integer(2))
@@ -30,6 +29,7 @@ class MaterializeTest {
 						.put("z", Value.integer(4))
 						.put("nested", Value.obj().put("w", Value.integer(5))));
 		Comments comments = Comments.builder()
+				.put(DocPath.of("a", "x"), "doc x")
 				.put(DocPath.of("a", "y"), "doc y")
 				.put(DocPath.of("a", "sub"), "doc sub")
 				.put(DocPath.of("a", "sub", "z"), "doc z")
@@ -37,34 +37,33 @@ class MaterializeTest {
 				.put(DocPath.of("a", "sub", "nested", "w"), "doc w")
 				.build();
 
-		doc.materialize(DocPath.of("a"), additions, comments);
+		doc.merge(DocPath.of("a"), additions, comments);
 
 		String out = text(doc);
-		assertTrue(out.contains("x = 1 # keep"), out);
+		assertTrue(out.startsWith("[a]\nx = 2 # keep\n"), out);
 		assertTrue(out.contains("# doc y\ny = 3"), out);
 		assertTrue(out.contains("# doc sub\n[a.sub]"), out);
 		assertTrue(out.contains("# doc z\nz = 4"), out);
 		assertTrue(out.contains("# doc nested\n[a.sub.nested]"), out);
 		assertTrue(out.contains("# doc w\nw = 5"), out);
-		assertEquals(Value.integer(1), doc.tree().getObject("a").orElseThrow().get("x"));
 	}
 
 	@Test
-	void repeatedMaterializationIsIdempotentAndPreservesUserComments() {
+	void repeatedMergeChangesNothingAndKeepsUserComments() {
 		TomlDocument doc = doc("[a]\n# user note\ny = 3\n");
 		Value.Obj additions = Value.obj().put("y", Value.integer(3));
 		Comments comments = Comments.builder().put(DocPath.of("a", "y"), "schema y").build();
 
-		doc.materialize(DocPath.of("a"), additions, comments);
-		byte[] once = doc.text();
-		doc.materialize(DocPath.of("a"), additions, comments);
+		doc.merge(DocPath.of("a"), additions, comments);
+		byte[] once = doc.bytes();
+		doc.merge(DocPath.of("a"), additions, comments);
 
 		assertTrue(text(doc).contains("# user note\ny = 3"), text(doc));
-		assertArrayEquals(once, doc.text());
+		assertArrayEquals(once, doc.bytes());
 	}
 
 	@Test
-	void materializesMissingPrefixWithSectionCommentsAndRejectsNonTableAncestors() {
+	void createsMissingParentsWithTheirComments() {
 		TomlDocument empty = doc("");
 		Comments comments = Comments.builder()
 				.put(DocPath.of("outer"), "outer doc")
@@ -72,12 +71,14 @@ class MaterializeTest {
 				.put(DocPath.of("outer", "inner", "k"), "k doc")
 				.build();
 
-		empty.materialize(DocPath.of("outer", "inner"), Value.obj().put("k", Value.integer(1)), comments);
+		empty.merge(DocPath.of("outer", "inner"), Value.obj().put("k", Value.integer(1)), comments);
 		assertEquals("# outer doc\n[outer]\n\n# inner doc\n[outer.inner]\n# k doc\nk = 1\n", text(empty));
+	}
 
-		TomlDocument conflict = doc("root = 1\n");
-		assertThrows(EditException.class, () ->
-				conflict.materialize(DocPath.of("root"), Value.obj().put("x", Value.integer(1)), Comments.NONE));
-		assertEquals("root = 1\n", text(conflict));
+	@Test
+	void keysTheTreeDoesNotMentionStay() {
+		TomlDocument doc = doc("# user file\nbind-port = 25565\nfuture-option = \"keep-me\"\n");
+		doc.merge(Value.obj().put("bind-port", Value.integer(25566)).put("new", Value.bool(true)));
+		assertEquals("# user file\nbind-port = 25566\nfuture-option = \"keep-me\"\nnew = true\n", doc.text());
 	}
 }

@@ -1,4 +1,7 @@
-package pl.skidam.cstedit;
+package pl.skidam.cstedit.internal;
+
+import pl.skidam.cstedit.ErrorKind;
+import pl.skidam.cstedit.ParseError;
 
 /** Fail-fast parse abort thrown inside format parsers and reported to callers as a {@link ParseError}. */
 public final class ParseFailure extends RuntimeException {

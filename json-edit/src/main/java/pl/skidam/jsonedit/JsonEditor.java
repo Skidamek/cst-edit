@@ -3,8 +3,8 @@ package pl.skidam.jsonedit;
 import pl.skidam.cstedit.Comments;
 import pl.skidam.cstedit.DocPath;
 import pl.skidam.cstedit.EditException;
-import pl.skidam.cstedit.ParseFailure;
 import pl.skidam.cstedit.Value;
+import pl.skidam.cstedit.internal.ParseFailure;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -76,11 +76,16 @@ final class JsonEditor {
 
 	static void set(JsonCst.Doc doc, DocPath path, Value value, JsonStyle style, JsonDialect dialect) {
 		Target target = requireTarget(doc, path);
-		// No-op check: preserve exact CST bytes when semantic value already matches
-		if (JsonCst.toValue(target.val()).equals(value)) {
-			return;
+		if (value instanceof Value.Str text && target.val() instanceof JsonCst.Scalar old && old.semantic instanceof Value.Str) {
+			replace(target, JsonFormatter.string(text, (char) old.raw[0]));
+		} else {
+			replace(target, JsonFormatter.toCstVal(value, style, dialect, path.size(), null, null));
 		}
-		replace(target, JsonFormatter.toCstVal(value, style, dialect, path.size(), null, null), path);
+	}
+
+	/** Returns whether the array at {@code path} holds neither items nor comments. */
+	static boolean isBlankList(JsonCst.Doc doc, DocPath path) {
+		return requireTarget(doc, path).val() instanceof JsonCst.Arr arr && arr.elements.isEmpty() && !hasComment(arr.innerTrivia);
 	}
 
 	static void setSource(JsonCst.Doc doc, DocPath path, String source, JsonStyle style, JsonDialect dialect) {
@@ -88,12 +93,12 @@ final class JsonEditor {
 		byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
 		JsonParser.Parsed parsed;
 		try {
-			parsed = JsonParser.parseAuto(bytes);
+			parsed = JsonParser.detect(bytes);
 		} catch (ParseFailure failure) {
 			throw new EditException("not a JSON value: " + failure.error(), path, failure);
 		}
 		if (dialect.covers(parsed.detectedDialect())) {
-			replace(target, parsed.doc().root, path);
+			replace(target, parsed.doc().root);
 		} else {
 			Value value = JsonCst.toValue(parsed.doc().root);
 			JsonFormatter.validateSupported(value, dialect);
@@ -101,13 +106,13 @@ final class JsonEditor {
 		}
 	}
 
-	private static void replace(Target target, JsonCst.Val value, DocPath path) {
+	private static void replace(Target target, JsonCst.Val value) {
 		if (target instanceof MemberTarget mt) {
 			mt.member().value = value;
 		} else if (target instanceof ElemTarget et) {
 			et.elem().value = value;
-		} else {
-			throw new EditException("cannot replace the document root", path);
+		} else if (target instanceof RootTarget rt) {
+			rt.doc().root = value;
 		}
 	}
 
@@ -233,8 +238,11 @@ final class JsonEditor {
 		JsonCst.Elem elem = new JsonCst.Elem(cstVal);
 
 		if (arr.elements.isEmpty()) {
-			elem.hasComma = false;
-			arr.elements.add(elem);
+			if (hasComment(arr.innerTrivia)) {
+				arr.elements.add(elem);
+			} else {
+				replace(t, JsonFormatter.toCstVal(Value.arr(value), style, dialect, depth, null, null));
+			}
 			return;
 		}
 
@@ -309,7 +317,7 @@ final class JsonEditor {
 		target.member().key = key;
 	}
 
-	static Optional<String> attachedComment(JsonCst.Doc doc, DocPath path) {
+	static Optional<String> comment(JsonCst.Doc doc, DocPath path) {
 		Target t = resolve(doc, path);
 		if (t == null) return Optional.empty();
 		byte[] trivia = (t instanceof MemberTarget mt)

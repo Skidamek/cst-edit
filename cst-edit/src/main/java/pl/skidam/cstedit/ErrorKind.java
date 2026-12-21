@@ -1,6 +1,6 @@
 package pl.skidam.cstedit;
 
-/** Positioned parse error taxonomy shared across CST format parsers. */
+/** What went wrong while parsing. */
 public enum ErrorKind {
 	/** Input bytes are not valid UTF-8. */
 	INVALID_UTF8,
@@ -16,7 +16,7 @@ public enum ErrorKind {
 	CONTROL_CHARACTER,
 	/** Malformed or out-of-range numeric literal. */
 	INVALID_NUMBER,
-	/** Malformed or out-of-range RFC 3339 date, time, or datetime literal. */
+	/** Malformed or out-of-range date, time, or datetime literal. */
 	INVALID_DATETIME,
 	/** Duplicate key defined within the same object or table scope. */
 	DUPLICATE_KEY,

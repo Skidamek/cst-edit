@@ -17,24 +17,24 @@ class JsonParserAndDialectTest {
 
 	@Test
 	void strictJsonRejectsNonStandardSyntaxWithPositionedErrors() {
-		assertFails(JsonEdit.parse("// comment\n{}"), ErrorKind.UNSUPPORTED_SYNTAX);
-		assertFails(JsonEdit.parse("/* block */ {}"), ErrorKind.UNSUPPORTED_SYNTAX);
-		assertFails(JsonEdit.parse("{\"a\": 1,}"), ErrorKind.UNSUPPORTED_SYNTAX);
-		assertFails(JsonEdit.parse("[1, 2,]"), ErrorKind.UNSUPPORTED_SYNTAX);
-		assertFails(JsonEdit.parse("{'a': 1}"), ErrorKind.UNSUPPORTED_SYNTAX);
-		assertFails(JsonEdit.parse("{a: 1}"), ErrorKind.UNSUPPORTED_SYNTAX);
-		assertFails(JsonEdit.parse("{\"a\": +1}"), ErrorKind.UNSUPPORTED_SYNTAX);
-		assertFails(JsonEdit.parse("{\"a\": .5}"), ErrorKind.UNSUPPORTED_SYNTAX);
-		assertFails(JsonEdit.parse("{\"a\": 0x10}"), ErrorKind.UNSUPPORTED_SYNTAX);
-		assertFails(JsonEdit.parse("{\"a\": Infinity}"), ErrorKind.UNSUPPORTED_SYNTAX);
-		assertFails(JsonEdit.parse("{\"a\": NaN}"), ErrorKind.UNSUPPORTED_SYNTAX);
-		assertFails(JsonEdit.parse("{\"a\": 01}"), ErrorKind.INVALID_NUMBER);
-		assertFails(JsonEdit.parse("{\"a\": 1.}"), ErrorKind.INVALID_NUMBER);
-		assertFails(JsonEdit.parse("{\"a\": 1, \"a\": 2}"), ErrorKind.DUPLICATE_KEY);
-		assertFails(JsonEdit.parse("{\"a\": \"\n\"}"), ErrorKind.UNTERMINATED_STRING);
-		assertFails(JsonEdit.parse("{\"a\": \"\u0001\"}"), ErrorKind.CONTROL_CHARACTER);
-		assertFails(JsonEdit.parse(new byte[] {(byte) 0xFF, (byte) 0xFE}), ErrorKind.INVALID_UTF8);
-		assertFails(JsonEdit.parse("\"\uD800\""), ErrorKind.INVALID_UTF8);
+		assertFails(JsonEdit.parse("// comment\n{}", JsonDialect.STRICT), ErrorKind.UNSUPPORTED_SYNTAX);
+		assertFails(JsonEdit.parse("/* block */ {}", JsonDialect.STRICT), ErrorKind.UNSUPPORTED_SYNTAX);
+		assertFails(JsonEdit.parse("{\"a\": 1,}", JsonDialect.STRICT), ErrorKind.UNSUPPORTED_SYNTAX);
+		assertFails(JsonEdit.parse("[1, 2,]", JsonDialect.STRICT), ErrorKind.UNSUPPORTED_SYNTAX);
+		assertFails(JsonEdit.parse("{'a': 1}", JsonDialect.STRICT), ErrorKind.UNSUPPORTED_SYNTAX);
+		assertFails(JsonEdit.parse("{a: 1}", JsonDialect.STRICT), ErrorKind.UNSUPPORTED_SYNTAX);
+		assertFails(JsonEdit.parse("{\"a\": +1}", JsonDialect.STRICT), ErrorKind.UNSUPPORTED_SYNTAX);
+		assertFails(JsonEdit.parse("{\"a\": .5}", JsonDialect.STRICT), ErrorKind.UNSUPPORTED_SYNTAX);
+		assertFails(JsonEdit.parse("{\"a\": 0x10}", JsonDialect.STRICT), ErrorKind.UNSUPPORTED_SYNTAX);
+		assertFails(JsonEdit.parse("{\"a\": Infinity}", JsonDialect.STRICT), ErrorKind.UNSUPPORTED_SYNTAX);
+		assertFails(JsonEdit.parse("{\"a\": NaN}", JsonDialect.STRICT), ErrorKind.UNSUPPORTED_SYNTAX);
+		assertFails(JsonEdit.parse("{\"a\": 01}", JsonDialect.STRICT), ErrorKind.INVALID_NUMBER);
+		assertFails(JsonEdit.parse("{\"a\": 1.}", JsonDialect.STRICT), ErrorKind.INVALID_NUMBER);
+		assertFails(JsonEdit.parse("{\"a\": 1, \"a\": 2}", JsonDialect.STRICT), ErrorKind.DUPLICATE_KEY);
+		assertFails(JsonEdit.parse("{\"a\": \"\n\"}", JsonDialect.STRICT), ErrorKind.UNTERMINATED_STRING);
+		assertFails(JsonEdit.parse("{\"a\": \"\u0001\"}", JsonDialect.STRICT), ErrorKind.CONTROL_CHARACTER);
+		assertFails(JsonEdit.parse(new byte[] {(byte) 0xFF, (byte) 0xFE}, JsonDialect.STRICT), ErrorKind.INVALID_UTF8);
+		assertFails(JsonEdit.parse("\"\uD800\"", JsonDialect.STRICT), ErrorKind.INVALID_UTF8);
 	}
 
 	@Test
@@ -53,7 +53,7 @@ class JsonParserAndDialectTest {
 			byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
 			ParseResult<JsonDocument> res = JsonEdit.parse(bytes);
 			assertTrue(res.isOk(), () -> "failed: " + s + " -> " + res.error());
-			assertArrayEquals(bytes, res.document().text());
+			assertArrayEquals(bytes, res.document().bytes());
 		}
 	}
 
@@ -82,7 +82,7 @@ class JsonParserAndDialectTest {
 		ParseResult<JsonDocument> res = JsonEdit.parse(bytes, JsonDialect.JSON5);
 		assertTrue(res.isOk(), () -> String.valueOf(res.error()));
 		JsonDocument doc = res.document();
-		assertArrayEquals(bytes, doc.text());
+		assertArrayEquals(bytes, doc.bytes());
 
 		Value.Obj tree = doc.tree();
 		assertEquals("and you can quote me on that", tree.getString("unquoted").orElseThrow());
@@ -97,21 +97,21 @@ class JsonParserAndDialectTest {
 	}
 
 	@Test
-	void parseAutoDetectsMinimalDialect() {
-		JsonDocument strict = JsonEdit.parseAuto("{\"a\": 1}\n").document();
+	void parseDetectsTheMinimalDialect() {
+		JsonDocument strict = JsonEdit.parse("{\"a\": 1}\n").document();
 		assertEquals(JsonDialect.STRICT, strict.dialect());
 
-		JsonDocument commentsOnly = JsonEdit.parseAuto("// note\n{\"a\": 1}\n").document();
+		JsonDocument commentsOnly = JsonEdit.parse("// note\n{\"a\": 1}\n").document();
 		assertTrue(commentsOnly.dialect().comments());
 		assertFalse(commentsOnly.dialect().trailingCommas());
 		assertFalse(commentsOnly.dialect().unquotedKeys());
 
-		JsonDocument jsonc = JsonEdit.parseAuto("// note\n{\"a\": 1,}\n").document();
+		JsonDocument jsonc = JsonEdit.parse("// note\n{\"a\": 1,}\n").document();
 		assertTrue(jsonc.dialect().comments());
 		assertTrue(jsonc.dialect().trailingCommas());
 		assertFalse(jsonc.dialect().singleQuotedStrings());
 
-		JsonDocument json5 = JsonEdit.parseAuto("{foo: 'bar', hex: 0x10,}\n").document();
+		JsonDocument json5 = JsonEdit.parse("{foo: 'bar', hex: 0x10,}\n").document();
 		assertTrue(json5.dialect().unquotedKeys());
 		assertTrue(json5.dialect().singleQuotedStrings());
 		assertTrue(json5.dialect().extendedNumbers());
